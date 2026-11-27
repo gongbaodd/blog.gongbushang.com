@@ -44,3 +44,6 @@ __pycache__/
 
 # Claude agent worktrees
 .claude/worktrees/
+
+# Antigravity CLI local project config
+.antigravitycli/
