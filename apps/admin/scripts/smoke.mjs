@@ -13,6 +13,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { generatePreviewToken } from "emdash";
+import pg from "pg";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCAL = process.env.SMOKE_DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -84,6 +86,38 @@ if (!local.failed) {
 	for (const path of ["/posts/smoke", "/podcast/smoke", "/podcasts/smoke", "/posts/smoke?_preview=bad.token"]) {
 		const p = await fetch(`${local.base}${path}`, { redirect: "manual" });
 		check(`${path} is 403 without a valid preview token (GON-250)`, p.status === 403, `HTTP ${p.status}`);
+	}
+	// GON-279: a valid token renders a draft. The smoke inserts its own throwaway draft (CI's database is fresh: the default seed
+	// creates an empty ec_posts) and signs the token with the DB's preview secret, as the admin's Preview button does.
+	const db = new pg.Client({ connectionString: LOCAL });
+	await db.connect();
+	const draft = { id: `01SMOKE${Date.now()}GON279`, slug: `smoke-preview-${Date.now()}`, title: "Smoke preview draft GON-279" };
+	try {
+		const now = new Date().toISOString();
+		await db.query(
+			"insert into ec_posts (id, slug, status, title, locale, translation_group, created_at, updated_at) values ($1, $2, 'draft', $3, 'en', $1, $4, $4)",
+			[draft.id, draft.slug, draft.title, now],
+		);
+		const secretRow = (await db.query("select value from options where name = 'emdash:preview_secret'")).rows[0];
+		if (!secretRow) {
+			check("valid preview token renders the draft (GON-279)", false, "no emdash:preview_secret after the 403 checks");
+		} else {
+			const raw = secretRow.value;
+			const secret = typeof raw === "string" && raw.startsWith('"') ? JSON.parse(raw) : raw;
+			const token = await generatePreviewToken({ contentId: `posts:${draft.id}`, secret });
+			for (const [label, key] of [["id", draft.id], ["slug", draft.slug]]) {
+				const p = await fetch(`${local.base}/posts/${encodeURIComponent(key)}?_preview=${token}`, { redirect: "manual" });
+				const body = await p.text();
+				check(
+					`/posts/<${label}> of a draft with a valid preview token is 200 (GON-279)`,
+					p.status === 200 && body.includes("Draft preview") && body.includes(draft.title),
+					`HTTP ${p.status} ${p.status === 200 ? "" : body.slice(0, 120)}`,
+				);
+			}
+		}
+	} finally {
+		await db.query("delete from ec_posts where id = $1", [draft.id]);
+		await db.end();
 	}
 }
 local.child.kill();
