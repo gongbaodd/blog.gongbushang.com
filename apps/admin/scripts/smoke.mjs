@@ -13,6 +13,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import net from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { generatePreviewToken } from "emdash";
+import pg from "pg";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LOCAL = process.env.SMOKE_DATABASE_URL || "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
@@ -84,6 +86,33 @@ if (!local.failed) {
 	for (const path of ["/posts/smoke", "/podcast/smoke", "/podcasts/smoke", "/posts/smoke?_preview=bad.token"]) {
 		const p = await fetch(`${local.base}${path}`, { redirect: "manual" });
 		check(`${path} is 403 without a valid preview token (GON-250)`, p.status === 403, `HTTP ${p.status}`);
+	}
+	// GON-279: a valid token renders the entry. Signed with the local DB's preview secret, as the admin's Preview button does.
+	const db = new pg.Client({ connectionString: LOCAL });
+	await db.connect();
+	try {
+		const secretRow = (await db.query("select value from options where name = 'emdash:preview_secret'")).rows[0];
+		const post = (
+			await db.query("select id, slug from ec_posts where deleted_at is null and slug is not null order by updated_at desc limit 1")
+		).rows[0];
+		if (!secretRow || !post) {
+			check("valid preview token renders the post (GON-279)", false, "local DB has no preview secret or no post; open the admin once and seed a post");
+		} else {
+			const raw = secretRow.value;
+			const secret = typeof raw === "string" && raw.startsWith('"') ? JSON.parse(raw) : raw;
+			const token = await generatePreviewToken({ contentId: `posts:${post.id}`, secret });
+			for (const key of [post.id, post.slug]) {
+				const p = await fetch(`${local.base}/posts/${encodeURIComponent(key)}?_preview=${token}`, { redirect: "manual" });
+				const body = await p.text();
+				check(
+					`/posts/<${key === post.id ? "id" : "slug"}> with a valid preview token is 200 (GON-279)`,
+					p.status === 200 && body.includes("Draft preview"),
+					`HTTP ${p.status} ${p.status === 200 ? "" : body.slice(0, 120)}`,
+				);
+			}
+		}
+	} finally {
+		await db.end();
 	}
 }
 local.child.kill();

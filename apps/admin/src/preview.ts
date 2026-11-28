@@ -31,6 +31,13 @@ export function forbidden(): Response {
 	});
 }
 
+export function lookupFailed(): Response {
+	return new Response("Preview failed: the entry could not be loaded. See the admin log.", {
+		status: 500,
+		headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": NOINDEX },
+	});
+}
+
 export interface PreviewView {
 	title: string;
 	coverUrl?: string;
@@ -56,7 +63,12 @@ export async function loadPreview(
 	if (!slug) return forbidden();
 	const granted = getRequestContext()?.preview;
 	if (!granted || granted.collection !== collection) return forbidden();
-	const { entry } = await getEmDashEntry(collection, slug);
+	const { entry, error } = await getEmDashEntry(collection, slug);
+	// A failed lookup is a server fault, not a bad token: say so instead of hiding it behind the 403 (GON-279).
+	if (error) {
+		console.error(`[preview] ${collection}/${slug} lookup failed:`, error);
+		return lookupFailed();
+	}
 	if (!entry) return forbidden();
 	const data = entry.data as unknown as Record<string, unknown>;
 	// The token names the entry by the id the admin sent: its database id (data.id, a ULID) or, in older links, its slug (entry.id).
