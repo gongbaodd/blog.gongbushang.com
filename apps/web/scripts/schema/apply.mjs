@@ -82,7 +82,7 @@ export const COLLECTIONS = [
       str("file", "File key", { widget: "post-fields:hidden" }),
       str("hash", "Content hash", { widget: "post-fields:hidden" }),
       { slug: "image_url", label: "Image URL (Cloudinary)", type: "url" },
-      str("doc", "Doc path (/YYYY/MM/DD/slug or /podcast/<id>)", { indexed: true }),
+      str("doc", "Doc path (/YYYY/MM/DD/slug or /podcast/<id>)", { indexed: true, widget: "gallery-fields:docPicker" }), // GON-278; existing DBs: set-gallery-doc-widget.mjs
       { slug: "added_at", label: "Added at", type: "datetime", widget: "post-fields:hidden" },
       { slug: "color_set", label: "Colour set {bgColor,titleColor}", type: "json", widget: "post-fields:hidden" },
     ],

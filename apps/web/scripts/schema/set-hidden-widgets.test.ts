@@ -105,7 +105,7 @@ describe("apply.mjs gallery schema (GON-277)", () => {
 			expect(bySlug.get(slug)?.widget, `gallery.${slug} should be hidden`).toBe(WIDGET);
 		}
 		for (const slug of ["title", "image_url", "doc"]) {
-			expect(bySlug.get(slug)?.widget, `gallery.${slug} should stay visible`).toBeUndefined();
+			expect(bySlug.get(slug)?.widget, `gallery.${slug} should stay visible`).not.toBe(WIDGET);
 		}
 
 		// Verify the exact EmDash field types that post-fields:hidden must support.
