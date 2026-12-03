@@ -21,21 +21,19 @@ export default function BlogCarousel({ title, posts, link: { label, href } }: IB
   return (
     <CustomMantineProvider>
       <Card shadow="md" radius="lg" p="xl">
-        <Stack gap="md" style={{ height: "100%" }}>
-          <Flex direction="row" justify={"space-between"} wrap={"wrap"}>
-            <Stack justify="space-between" maw={"100%"}>
-              <Title order={2} size="h2">
-                {title}
-              </Title>
-              <Anchor href={href}>
-                <Button size="md" variant="outline">
-                  {label}
-                </Button>
-              </Anchor>
-            </Stack>
-            <Carousel posts={posts} className={classes.titled} />
-          </Flex>
-        </Stack>
+        <div className={classes.titledLayout}>
+          <Stack justify="space-between" className={classes.header}>
+            <Title order={2} size="h2">
+              {title}
+            </Title>
+            <Anchor href={href}>
+              <Button size="md" variant="outline">
+                {label}
+              </Button>
+            </Anchor>
+          </Stack>
+          <Carousel posts={posts} className={classes.titled} />
+        </div>
       </Card>
     </CustomMantineProvider>
   );

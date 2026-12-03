@@ -1,10 +1,11 @@
 /**
- * `post-fields` EmDash plugin (GON-269, GON-270, GON-271, GON-277), two jobs for the `posts` and `gallery` collections:
+ * `post-fields` EmDash plugin (GON-269, GON-270, GON-271, GON-276, GON-277), two jobs for the `posts` and `gallery` collections:
  *
  * 1. A field widget that renders nothing (`post-fields:hidden`). EmDash 1.6.0 has no `hidden` option on a field, so legacy and seed
  *    fields on `posts` (`legacy_id`, `legacy_date`, `content`, `excerpt`) and `gallery` (`legacy_id`, `file`, `hash`, `added_at`,
  *    `color_set`) opt in with `widget: "post-fields:hidden"` and disappear from the editor without dropping their columns. The editor
- *    still carries their values in its form state and saves them back unchanged.
+ *    still carries their values in its form state and saves them back unchanged. For `posts.legacy_id`, the widget also attaches live
+ *    inline slug validation to EmDash's built-in slug input (GON-276).
  *    Schema step: apps/web/scripts/schema/apply.mjs (fresh DBs), apps/web/scripts/schema/set-hidden-widgets.mjs (existing DBs).
  * 2. A `content:beforePublish` policy:
  *    - `posts`: for posts without a `legacy_id`, a slug that is not one valid path segment cannot be published (the slug is the last
@@ -12,7 +13,8 @@
  *      exclusively from `legacy_id` (ignoring the EmDash entry slug, which may contain capitals), so their slug is not checked
  *      (GON-271). The category check was intentionally removed in GON-270 and must not be re-introduced: the URL is
  *      /<YYYY>/<MM>/<DD>/<slug>/, so a post without a category still publishes and is only missing from the category listings.
- *      (`content:beforeSave` never sees the slug, so drafts can still be saved with a bad one.)
+ *      (`content:beforeSave` never sees the slug, so draft saves are guarded by `draft-slug-guard.ts` in `src/middleware.ts` + inline
+ *      editor validation in `admin.tsx`.)
  *    - `gallery` (GON-277): a gallery image must have a non-empty `image_url` and a valid `doc` path (`/YYYY/MM/DD/<slug>` or
  *      `/podcast/<id>`, matching `galleryDocDate` in `apps/web/src/lib/listing.ts`) before it can be published.
  */

@@ -22,6 +22,7 @@ import {
 	verifySetupGateCookie,
 } from "../../web/src/lib/setup-gate.ts";
 import { NOINDEX, withNoindex } from "./robots.ts";
+import { guardPostDraftSlug, type DraftSlugGuardContext } from "./post-fields/draft-slug-guard.ts";
 
 export { SETUP_GATE_COOKIE, issueSetupGateCookie, matches, verifySetupGateCookie };
 const GATED = [/^\/_emdash\/admin\/setup(\/|$)/, /^\/_emdash\/api\/setup(\/|$)/];
@@ -60,7 +61,11 @@ export function createAdminMiddleware(options: AdminMiddlewareOptions = {}) {
 		const pathname = normalize(context.url.pathname);
 		if (pathname === null) return new Response("Bad request", { status: 400 });
 
-		if (!GATED.some((re) => re.test(pathname))) return withRobots(next);
+		if (!GATED.some((re) => re.test(pathname))) {
+			const slugRejection = await guardPostDraftSlug(context as unknown as DraftSlugGuardContext, pathname);
+			if (slugRejection) return withNoindex(slugRejection);
+			return withRobots(next);
+		}
 		if (isDev) return withRobots(next);
 
 		const secret = env.SETUP_TOKEN;
