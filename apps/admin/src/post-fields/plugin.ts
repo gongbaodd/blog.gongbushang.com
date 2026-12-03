@@ -1,10 +1,11 @@
 /**
- * `post-fields` EmDash plugin (GON-269, GON-270, GON-271, GON-276, GON-280), two jobs for the `posts` collection:
+ * `post-fields` EmDash plugin (GON-269, GON-270, GON-271, GON-276, GON-277, GON-280), two jobs for the `posts` and `gallery` collections:
  *
- * 1. A field widget that renders nothing (`post-fields:hidden`). EmDash 1.6.0 has no `hidden` option on a field, so the legacy and seed
- *    fields (`legacy_id`, `legacy_date`, `content`, `excerpt`) opt in with `widget: "post-fields:hidden"` and disappear from the editor
- *    without dropping their columns. The editor still carries their values in its form state and saves them back unchanged.
- *    For `legacy_id`, the widget also attaches live inline slug validation to EmDash's built-in slug input (GON-276).
+ * 1. A field widget that renders nothing (`post-fields:hidden`). EmDash 1.6.0 has no `hidden` option on a field, so legacy and seed
+ *    fields on `posts` (`legacy_id`, `legacy_date`, `content`, `excerpt`) and `gallery` (`legacy_id`, `file`, `hash`, `added_at`,
+ *    `color_set`) opt in with `widget: "post-fields:hidden"` and disappear from the editor without dropping their columns. The editor
+ *    still carries their values in its form state and saves them back unchanged. For `posts.legacy_id`, the widget also attaches live
+ *    inline slug validation to EmDash's built-in slug input (GON-276).
  *    Schema step: apps/web/scripts/schema/apply.mjs (fresh DBs), apps/web/scripts/schema/set-hidden-widgets.mjs (existing DBs).
  * 2. A `content:beforePublish` policy:
  *    - Slug check: for posts without a `legacy_id`, a slug that is not one valid path segment cannot be published
@@ -16,10 +17,13 @@
  *      editor validation in `admin.tsx`.)
  *    - Collision guard (GON-280): blocks publishing a post whose resolved post ID (`legacy_id` or `YYYY/MM/DD/<slug>` in `POST_URL_TZ`)
  *      matches another published post (excluding itself by `id`), preventing `duplicate post id` failures in `apps/web` builds.
+ *    - `gallery` (GON-277): a gallery image must have a non-empty `image_url` and a valid `doc` path (`/YYYY/MM/DD/<slug>` or
+ *      `/podcast/<id>`, matching `galleryDocDate` in `apps/web/src/lib/listing.ts`) before it can be published.
  */
 import { fileURLToPath } from "node:url";
 import { definePlugin, type ContentListOptions, type ContentPolicyDecision, type PluginDescriptor } from "emdash";
 import { POST_SLUG_RE, isValidPostSlug, postUrlDate, resolvePostId } from "../../../web/src/lib/post-id.ts";
+import { isValidGalleryDoc } from "../../../web/src/lib/gallery-doc.ts";
 import { hasLegacyId } from "./slug-rule.ts";
 
 export const POST_FIELDS_PLUGIN_ID = "post-fields";
@@ -27,7 +31,13 @@ export const HIDDEN_WIDGET_NAME = "hidden";
 /** The value stored in `_emdash_fields.widget`. */
 export const HIDDEN_WIDGET_ID = `${POST_FIELDS_PLUGIN_ID}:${HIDDEN_WIDGET_NAME}`;
 const VERSION = "0.1.0";
-const FIELD_WIDGETS = [{ name: HIDDEN_WIDGET_NAME, label: "Hidden", fieldTypes: ["string" as const, "text" as const, "portableText" as const] }];
+const FIELD_WIDGETS = [
+	{
+		name: HIDDEN_WIDGET_NAME,
+		label: "Hidden",
+		fieldTypes: ["string" as const, "text" as const, "portableText" as const, "datetime" as const, "json" as const],
+	},
+];
 
 /** EmDash's `inspectContentPolicyDecision` rejects reasons longer than 500 code points or containing control chars. */
 const MAX_CONTENT_POLICY_REASON_LENGTH = 500;
@@ -85,16 +95,20 @@ function truncateCodePoints(value: string, maxCodePoints: number): string {
 	return `${chars.slice(0, maxCodePoints - 1).join("")}…`;
 }
 
-function formatPostLabel(content: Record<string, unknown>): string {
+function formatItemLabel(content: Record<string, unknown>, noun: string, fallback: string): string {
 	const rawTitle = getContentField(content, "title");
 	const title = typeof rawTitle === "string" ? cleanControlChars(rawTitle).replace(/\s+/g, " ").trim() : "";
-	if (title) return `Post ${JSON.stringify(truncateCodePoints(title, MAX_LABEL_LENGTH))}`;
+	if (title) return `${noun} ${JSON.stringify(truncateCodePoints(title, MAX_LABEL_LENGTH))}`;
 
 	const rawId = content.id;
 	const id = typeof rawId === "string" ? cleanControlChars(rawId).replace(/\s+/g, " ").trim() : "";
-	if (id) return `Post (id ${JSON.stringify(truncateCodePoints(id, MAX_LABEL_LENGTH))})`;
+	if (id) return `${noun} (id ${JSON.stringify(truncateCodePoints(id, MAX_LABEL_LENGTH))})`;
 
-	return "This post";
+	return fallback;
+}
+
+function formatPostLabel(content: Record<string, unknown>): string {
+	return formatItemLabel(content, "Post", "This post");
 }
 
 function formatConflictLabel(post: PublishedPostRecord): string {
@@ -275,13 +289,54 @@ export async function checkPostPublishPolicy(
 	};
 }
 
+/** Pure policy for `gallery` (GON-277): undefined to allow, `{ cancel, reason }` to block. Exported for the unit test. */
+export function checkGalleryForPublish(event: { collection: string; content: Record<string, unknown> }): ContentPolicyDecision {
+	if (event.collection !== "gallery") return;
+	const imageUrl = getContentField(event.content, "image_url");
+	const doc = getContentField(event.content, "doc");
+	const hasImage = hasLegacyId(imageUrl);
+	const hasValidDoc = isValidGalleryDoc(doc);
+	if (hasImage && hasValidDoc) return;
+
+	const itemLabel = formatItemLabel(event.content, "Gallery image", "This gallery image");
+	const docMissing = !hasLegacyId(doc);
+	const docDisplay = typeof doc === "string" ? truncateCodePoints(cleanControlChars(doc), MAX_SLUG_DISPLAY_LENGTH) : "";
+
+	let message: string;
+	if (!hasImage && !hasValidDoc) {
+		message = docMissing
+			? `${itemLabel} cannot be published because Image URL and Doc path are missing: set Image URL and set Doc path to "/YYYY/MM/DD/<slug>" or "/podcast/<id>", then publish again.`
+			: `${itemLabel} cannot be published because Image URL is missing and Doc path ${JSON.stringify(docDisplay)} is invalid: set Image URL and set Doc path to "/YYYY/MM/DD/<slug>" or "/podcast/<id>", then publish again.`;
+	} else if (!hasImage) {
+		message = `${itemLabel} cannot be published because Image URL is missing: set Image URL and publish again.`;
+	} else {
+		message = docMissing
+			? `${itemLabel} cannot be published because Doc path is missing: it must be "/YYYY/MM/DD/<slug>" or "/podcast/<id>". Fix Doc path and publish again.`
+			: `${itemLabel} cannot be published because Doc path ${JSON.stringify(docDisplay)} is invalid: it must be "/YYYY/MM/DD/<slug>" or "/podcast/<id>". Fix Doc path and publish again.`;
+	}
+
+	return {
+		cancel: true,
+		reason: truncateCodePoints(message, MAX_CONTENT_POLICY_REASON_LENGTH),
+	};
+}
+
+/** Combined async `content:beforePublish` policy for `posts` (slug + collision guard) and `gallery`. Exported for the unit test. */
+export async function checkContentForPublish(
+	event: { collection: string; content: Record<string, unknown> },
+	ctx?: { content?: PostContentReader },
+	options: { now?: Date } = {},
+): Promise<ContentPolicyDecision> {
+	return (await checkPostPublishPolicy(event, ctx, options)) ?? checkGalleryForPublish(event);
+}
+
 export function createPlugin() {
 	return definePlugin({
 		id: POST_FIELDS_PLUGIN_ID,
 		version: VERSION,
 		capabilities: ["hooks.content-policy:register", "content:read"],
 		hooks: {
-			"content:beforePublish": async (event, ctx) => checkPostPublishPolicy(event, ctx),
+			"content:beforePublish": async (event, ctx) => checkContentForPublish(event, ctx),
 		},
 		admin: { fieldWidgets: FIELD_WIDGETS },
 	});

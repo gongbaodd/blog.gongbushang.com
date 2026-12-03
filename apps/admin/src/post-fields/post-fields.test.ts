@@ -5,6 +5,8 @@ import { POST_SLUG_RE } from "../../../web/src/lib/post-id.ts";
 import { createAdminMiddleware } from "../middleware.ts";
 import {
 	createPlugin,
+	checkContentForPublish,
+	checkGalleryForPublish,
 	checkPostPublishPolicy,
 	checkPostSlugForPublish,
 	HIDDEN_WIDGET_ID,
@@ -520,6 +522,237 @@ describe("post publish collision guard (content:beforePublish, GON-280)", () => 
 	});
 });
 
+describe("gallery publish policy (content:beforePublish, GON-277)", () => {
+	const publishGallery = (
+		data: Record<string, unknown>,
+		opts: { id?: unknown; slug?: unknown; topLevel?: Record<string, unknown> } = {},
+	) =>
+		checkGalleryForPublish({
+			collection: "gallery",
+			content: {
+				id: opts.id ?? "01JGAL00000000000000000001",
+				slug: opts.slug ?? "08-26-jinghong",
+				...opts.topLevel,
+				data,
+			},
+		});
+
+	const VALID_IMG = "https://res.cloudinary.com/dmq8ipket/image/upload/f_auto,q_auto/growgen/legacy/2020/08/26/jinghong";
+
+	it("allows gallery images with a non-empty image_url and a valid post or podcast doc path", () => {
+		const validDocs = [
+			"/2020/08/26/jinghong",
+			"/2020/08/26/jinghong/",
+			"/2017/11/25/its-not-a-particularly-worthwhile-qin-and-han-show",
+			"/2026/01/01/Upper-Case-Slug",
+			"/podcast/--e2iv0jd",
+			"/podcast/AI-e2ou3pe/",
+			"/podcast/%E4%B8%AD%E6%96%87",
+		];
+		for (const doc of validDocs) {
+			expect(publishGallery({ title: "Photo", image_url: VALID_IMG, doc }), doc).toBeUndefined();
+		}
+		// Gallery is non-routable; its entry slug is never rejected.
+		expect(
+			publishGallery(
+				{ title: "Photo", image_url: VALID_IMG, doc: "/2020/08/26/jinghong" },
+				{ slug: "Upper/Case Slug" },
+			),
+		).toBeUndefined();
+	});
+
+	it("blocks when image_url is missing, empty, whitespace-only, or non-string", () => {
+		for (const image_url of [undefined, null, "", "   ", "\t\n", 123, false]) {
+			const data: Record<string, unknown> = { title: "Jinghong Sunset", doc: "/2020/08/26/jinghong" };
+			if (image_url !== undefined) data.image_url = image_url;
+			const r = publishGallery(data);
+			expect(r && r.cancel, `image_url=${JSON.stringify(image_url)}`).toBe(true);
+			expect(r && r.reason).toContain("Jinghong Sunset");
+			expect(r && r.reason).toContain("Image URL");
+		}
+	});
+
+	it("blocks when doc is missing, empty, whitespace-only, non-string, or invalid", () => {
+		const invalidDocs: unknown[] = [
+			undefined,
+			null,
+			"",
+			"   ",
+			42,
+			"2020/08/26/jinghong",
+			"/2020/08/26/",
+			"/2020/08/26",
+			"/2020/13/01/jinghong",
+			"/2020/00/10/jinghong",
+			"/2020/08/00/jinghong",
+			"/2020/08/32/jinghong",
+			"/2020/8/26/jinghong",
+			"/2020/08/26/a/b",
+			"/2020/08/26/has space",
+			"/travel/2020/08/26/jinghong",
+			"/podcast/",
+			"/podcast",
+			"/podcast/   ",
+			"/podcast/%20",
+			"/podcast/a/b",
+			"https://growgen.xyz/2020/08/26/jinghong",
+			" /2020/08/26/jinghong",
+			"/2020/08/26/jinghong ",
+			"/about/",
+		];
+		for (const doc of invalidDocs) {
+			const data: Record<string, unknown> = { title: "Jinghong Sunset", image_url: VALID_IMG };
+			if (doc !== undefined) data.doc = doc;
+			const r = publishGallery(data);
+			expect(r && r.cancel, `doc=${JSON.stringify(doc)}`).toBe(true);
+			expect(r && r.reason).toContain("Jinghong Sunset");
+			expect(r && r.reason).toContain("Doc path");
+		}
+	});
+
+	it("reports both issues when image_url and doc are both missing or invalid", () => {
+		const bothMissing = publishGallery({ title: "Empty Shot" });
+		expect(bothMissing && bothMissing.cancel).toBe(true);
+		expect(bothMissing && bothMissing.reason).toContain("Empty Shot");
+		expect(bothMissing && bothMissing.reason).toContain("Image URL");
+		expect(bothMissing && bothMissing.reason).toContain("Doc path");
+
+		const missingImgBadDoc = publishGallery({ title: "Broken Shot", image_url: "  ", doc: "/not-a-doc" });
+		expect(missingImgBadDoc && missingImgBadDoc.cancel).toBe(true);
+		expect(missingImgBadDoc && missingImgBadDoc.reason).toContain("Broken Shot");
+		expect(missingImgBadDoc && missingImgBadDoc.reason).toContain("Image URL");
+		expect(missingImgBadDoc && missingImgBadDoc.reason).toContain("/not-a-doc");
+	});
+
+	it("reads fields from event.content.data first (matching EmDash 1.6.0 contentItemToRecord)", () => {
+		// Explicit null in data must NOT be shadowed by stale top-level values.
+		const clearedImg = publishGallery(
+			{ title: "Cleared Img", image_url: null, doc: "/2020/08/26/jinghong" },
+			{ topLevel: { image_url: VALID_IMG } },
+		);
+		expect(clearedImg && clearedImg.cancel).toBe(true);
+		expect(clearedImg && clearedImg.reason).toContain("Image URL");
+
+		const clearedDoc = publishGallery(
+			{ title: "Cleared Doc", image_url: VALID_IMG, doc: "" },
+			{ topLevel: { doc: "/2020/08/26/jinghong" } },
+		);
+		expect(clearedDoc && clearedDoc.cancel).toBe(true);
+		expect(clearedDoc && clearedDoc.reason).toContain("Doc path");
+	});
+
+	it("falls back cleanly when title is missing/blank and keeps reason valid for EmDash inspectContentPolicyDecision", () => {
+		const withIdOnly = checkGalleryForPublish({
+			collection: "gallery",
+			content: { id: "01JGALXYZ", data: { image_url: VALID_IMG, doc: "/bad" } },
+		});
+		expect(withIdOnly && withIdOnly.cancel).toBe(true);
+		expect(withIdOnly && withIdOnly.reason).toContain("01JGALXYZ");
+
+		const withNeither = checkGalleryForPublish({
+			collection: "gallery",
+			content: { data: { title: "   ", image_url: "", doc: "" } },
+		});
+		expect(withNeither && withNeither.cancel).toBe(true);
+		expect(withNeither && withNeither.reason).toContain("This gallery image");
+
+		const extremeTitle = `${"G".repeat(400)}\u0000\u0007\u007f${"H".repeat(200)}`;
+		const extremeDoc = `${"/bad".repeat(100)}\u0001\u007f`;
+		const r = publishGallery({ title: extremeTitle, image_url: "", doc: extremeDoc });
+		expect(r && r.cancel).toBe(true);
+		expect(Object.keys(r as Record<string, unknown>)).toEqual(["cancel", "reason"]);
+		const reason = (r as { reason: string }).reason;
+		expect(reason.trim().length).toBeGreaterThan(0);
+		expect(Array.from(reason).length).toBeLessThanOrEqual(500);
+		for (const ch of reason) {
+			const code = ch.codePointAt(0)!;
+			expect((code < 32 && code !== 9 && code !== 10 && code !== 13) || code === 127).toBe(false);
+		}
+	});
+
+	it("runs gallery checks through the plugin content:beforePublish hook with realistic EmDash 1.6.0 payloads", async () => {
+		const plugin = createPlugin() as unknown as { hooks: Record<string, { handler?: Function } | Function> };
+		const hook = plugin.hooks["content:beforePublish"];
+		const handler = (typeof hook === "function" ? hook : hook.handler) as (
+			e: unknown,
+			c: unknown,
+		) => Promise<{ cancel?: boolean; reason?: string } | void> | { cancel?: boolean; reason?: string } | void;
+
+		// Valid post-linked gallery entry -> allowed.
+		expect(
+			await handler(
+				makeBeforePublishEvent({
+					collection: "gallery",
+					slug: "08-26-jinghong",
+					data: { title: "Jinghong", image_url: VALID_IMG, doc: "/2020/08/26/jinghong" },
+				}),
+				{},
+			),
+		).toBeUndefined();
+
+		// Valid podcast-linked gallery entry -> allowed.
+		expect(
+			await handler(
+				makeBeforePublishEvent({
+					collection: "gallery",
+					slug: "podcast-cover",
+					data: { title: "Episode Art", image_url: VALID_IMG, doc: "/podcast/--e2iv0jd" },
+				}),
+				{},
+			),
+		).toBeUndefined();
+
+		// Missing image_url -> blocked.
+		const noImg = await handler(
+			makeBeforePublishEvent({
+				collection: "gallery",
+				slug: "new-photo",
+				data: { title: "New Photo", image_url: null, doc: "/2026/12/03/new-post" },
+			}),
+			{},
+		);
+		expect(noImg && noImg.cancel).toBe(true);
+		expect(noImg && noImg.reason).toContain("New Photo");
+		expect(noImg && noImg.reason).toContain("Image URL");
+
+		// Invalid doc -> blocked.
+		const badDoc = await handler(
+			makeBeforePublishEvent({
+				collection: "gallery",
+				slug: "new-photo",
+				data: { title: "New Photo", image_url: VALID_IMG, doc: "/invalid/path" },
+			}),
+			{},
+		);
+		expect(badDoc && badDoc.cancel).toBe(true);
+		expect(badDoc && badDoc.reason).toContain("New Photo");
+		expect(badDoc && badDoc.reason).toContain("/invalid/path");
+
+		// Podcasts remain unaffected by both post and gallery checks.
+		expect(
+			await handler(
+				makeBeforePublishEvent({
+					collection: "podcasts",
+					slug: "Upper-Case",
+					data: { title: "Episode 1" },
+				}),
+				{},
+			),
+		).toBeUndefined();
+	});
+
+	it("ignores non-gallery collections in checkGalleryForPublish and dispatches cleanly in checkContentForPublish", async () => {
+		expect(checkGalleryForPublish({ collection: "posts", content: { data: {} } })).toBeUndefined();
+		expect(checkGalleryForPublish({ collection: "podcasts", content: { data: {} } })).toBeUndefined();
+		expect(
+			await checkContentForPublish({
+				collection: "posts",
+				content: { id: "01P", slug: "Upper", data: { title: "Post", legacy_id: "2020/01/01/old" } },
+			}),
+		).toBeUndefined();
+	});
+});
+
 describe("draft preview path (GON-270)", () => {
 	// EmDash builds a preview URL from the collection urlPattern (/{year}/{month}/{day}/{slug}) without the publish date, so it
 	// would leave the tokens in the URL. EMDASH_PREVIEW_PATH_PATTERN (read by emdash's preview-url route, inlined at build time) wins
@@ -545,14 +778,22 @@ describe("hidden field widget", () => {
 		expect(HIDDEN_WIDGET_ID).toBe("post-fields:hidden");
 	});
 
-	it("is declared for the string, text and portableText fields it hides", () => {
-		const types = postFields().fieldWidgets!.flatMap((w) => w.fieldTypes);
-		expect(types).toEqual(expect.arrayContaining(["string", "text", "portableText"]));
+	it("is declared for the string, text, portableText, datetime and json fields it hides", () => {
+		const descriptorTypes = postFields().fieldWidgets!.flatMap((w) => w.fieldTypes);
+		expect(descriptorTypes).toEqual(expect.arrayContaining(["string", "text", "portableText", "datetime", "json"]));
+
+		const plugin = createPlugin() as unknown as { admin?: { fieldWidgets?: { fieldTypes: string[] }[] } };
+		const pluginTypes = plugin.admin?.fieldWidgets?.flatMap((w) => w.fieldTypes) ?? [];
+		expect(pluginTypes).toEqual(descriptorTypes);
 	});
 
-	it("is registered in the admin config", () => {
+	it("is registered in the admin config and its shared modules are copied in Dockerfile", () => {
 		const config = readFileSync(new URL("../../astro.config.mjs", import.meta.url), "utf8");
 		expect(config).toMatch(/postFields\(\)/);
+
+		const dockerfile = readFileSync(new URL("../../Dockerfile", import.meta.url), "utf8");
+		expect(dockerfile).toContain("COPY apps/web/src/lib/post-id.ts ./apps/web/src/lib/post-id.ts");
+		expect(dockerfile).toContain("COPY apps/web/src/lib/gallery-doc.ts ./apps/web/src/lib/gallery-doc.ts");
 	});
 
 	it("returns null for non-legacy_id fields and renders zero visible markup for legacy_id (GON-276)", () => {

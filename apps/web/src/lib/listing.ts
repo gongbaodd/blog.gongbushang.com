@@ -6,6 +6,7 @@ import { getAllPosts, postExcerpt, type BlogPost } from "./content";
 import { legacy, postRecord, type PodcastEpisode } from "./legacy-data";
 import { optimizeCloudinaryUrl } from "./cloudinary";
 import { buildHeroGalleryImage, isPlaceholderTrace } from "./gallery";
+import { parseGalleryDoc } from "./gallery-doc";
 import { smartypants } from "./smartypants";
 import { tagSlug } from "./legacy-url";
 import { INITIAL_SSR_POSTS, POST_COUNT_PER_PAGE } from "../consts-list";
@@ -232,22 +233,14 @@ export async function latestCards(limit: number) {
 const DAY = 86_400_000;
 
 function galleryDocDate(doc: string, pubDates: Map<string, string>): Date | undefined {
-  if (doc.startsWith("/podcast/")) {
-    let id = doc.slice("/podcast/".length).replace(/\/$/, "");
-    try {
-      id = decodeURIComponent(id);
-    } catch {
-      /* keep raw */
-    }
-    const pub = pubDates.get(id);
+  const parsed = parseGalleryDoc(doc);
+  if (!parsed) return undefined;
+  if (parsed.kind === "podcast") {
+    const pub = pubDates.get(parsed.id);
     const d = pub ? new Date(pub) : undefined;
     return d && !Number.isNaN(d.getTime()) ? localMidnight(dateText(d)) : undefined;
   }
-  const m = doc.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\//);
-  if (!m) return undefined;
-  const [, , mo, d] = m.map(Number) as [number, number, number, number];
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return undefined;
-  return localMidnight(`${m[1]}-${m[2]}-${m[3]}`);
+  return localMidnight(`${parsed.year}-${parsed.month}-${parsed.day}`);
 }
 
 function dayOfYear(month: number, day: number): number {
@@ -338,11 +331,13 @@ async function galleryPost(now: Date): Promise<TClientPost | undefined> {
   const docDate = galleryDocDate(best.doc, pubDates);
   if (docDate && Math.trunc((now.getTime() - docDate.getTime()) / DAY) <= 7) return undefined;
 
+  const parsed = parseGalleryDoc(best.doc);
+  if (!parsed) return undefined;
   const entries = await getAllEntries();
-  const isPodcastDoc = best.doc.startsWith("/podcast/");
+  const isPodcastDoc = parsed.kind === "podcast";
   const wanted = isPodcastDoc
-    ? decodeURIComponent(best.doc.slice("/podcast/".length).replace(/\/$/, ""))
-    : best.doc.slice(1);
+    ? parsed.id
+    : `${parsed.year}/${parsed.month}/${parsed.day}/${parsed.slug}`;
   const entry = entries.find(
     (e) => e.id === wanted && (e.data.category === "podcast") === isPodcastDoc,
   );
