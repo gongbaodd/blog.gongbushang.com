@@ -1,20 +1,22 @@
 /**
- * `post-fields` EmDash plugin (GON-269, GON-270, GON-271), two jobs for the `posts` collection:
+ * `post-fields` EmDash plugin (GON-269, GON-270, GON-271, GON-276), two jobs for the `posts` collection:
  *
  * 1. A field widget that renders nothing (`post-fields:hidden`). EmDash 1.6.0 has no `hidden` option on a field, so the legacy and seed
  *    fields (`legacy_id`, `legacy_date`, `content`, `excerpt`) opt in with `widget: "post-fields:hidden"` and disappear from the editor
  *    without dropping their columns. The editor still carries their values in its form state and saves them back unchanged.
+ *    For `legacy_id`, the widget also attaches live inline slug validation to EmDash's built-in slug input (GON-276).
  *    Schema step: apps/web/scripts/schema/apply.mjs (fresh DBs), apps/web/scripts/schema/set-hidden-widgets.mjs (existing DBs).
  * 2. A `content:beforePublish` policy: for posts without a `legacy_id`, a slug that is not one valid path segment cannot be published
  *    (the slug is the last segment of its public URL; the web build throws on it). Imported posts carry a non-empty `legacy_id` and
  *    their URL is derived exclusively from `legacy_id` (ignoring the EmDash entry slug, which may contain capitals), so their slug is
  *    not checked (GON-271). The category check was intentionally removed in GON-270 and must not be re-introduced: the URL is
  *    /<YYYY>/<MM>/<DD>/<slug>/, so a post without a category still publishes and is only missing from the category listings.
- *    (`content:beforeSave` never sees the slug, so drafts can still be saved with a bad one.)
+ *    (`content:beforeSave` never sees the slug, so draft saves are guarded by `draft-slug-guard.ts` in `src/middleware.ts` + inline
+ *    editor validation in `admin.tsx`.)
  */
 import { fileURLToPath } from "node:url";
 import { definePlugin, type ContentPolicyDecision, type PluginDescriptor } from "emdash";
-import { POST_SLUG_RE, isValidPostSlug } from "../../../web/src/lib/post-id.ts";
+import { POST_SLUG_RE, hasLegacyId, isValidPostSlug } from "./slug-rule.ts";
 
 export const POST_FIELDS_PLUGIN_ID = "post-fields";
 export const HIDDEN_WIDGET_NAME = "hidden";
@@ -40,11 +42,6 @@ function getContentField(content: Record<string, unknown>, key: string): unknown
 		return (data as Record<string, unknown>)[key];
 	}
 	return content[key];
-}
-
-/** Matches `resolvePostId` in `apps/web/src/lib/post-id.ts`: missing, null, non-string, or whitespace-only is absent. */
-function hasLegacyId(value: unknown): boolean {
-	return typeof value === "string" && value.trim().length > 0;
 }
 
 function cleanControlChars(value: string): string {
