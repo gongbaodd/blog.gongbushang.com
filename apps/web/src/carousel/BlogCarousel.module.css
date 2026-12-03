@@ -1,5 +1,21 @@
+.titledLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+
+.header {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .carousel {
   border-radius: var(--mantine-radius-md);
+}
+
+.carousel.titled {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .carouselFill {
@@ -23,10 +39,9 @@
 }
 
 @media screen and (min-width: 88em) {
-  .carousel.titled {
-    flex: 1;
-    max-width: calc(100% - 12em);
-    border-radius: var(--mantine-radius-md);
+  .titledLayout {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: stretch;
   }
 }
 

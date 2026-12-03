@@ -28,6 +28,7 @@ import {
 	type DuplicateCleanupStore,
 } from "./duplicate-cleanup.ts";
 import { NOINDEX, withNoindex } from "./robots.ts";
+import { guardPostDraftSlug, type DraftSlugGuardContext } from "./post-fields/draft-slug-guard.ts";
 
 export { SETUP_GATE_COOKIE, issueSetupGateCookie, matches, verifySetupGateCookie };
 const GATED = [/^\/_emdash\/admin\/setup(\/|$)/, /^\/_emdash\/api\/setup(\/|$)/];
@@ -90,7 +91,11 @@ export function createAdminMiddleware(options: AdminMiddlewareOptions = {}) {
 			}
 		}
 
-		if (!GATED.some((re) => re.test(pathname))) return withRobots(next);
+		if (!GATED.some((re) => re.test(pathname))) {
+			const slugRejection = await guardPostDraftSlug(context as unknown as DraftSlugGuardContext, pathname);
+			if (slugRejection) return withNoindex(slugRejection);
+			return withRobots(next);
+		}
 		if (isDev) return withRobots(next);
 
 		const secret = env.SETUP_TOKEN;
