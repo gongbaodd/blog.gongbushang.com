@@ -21,6 +21,12 @@ import {
 	shouldUseSecureCookie,
 	verifySetupGateCookie,
 } from "../../web/src/lib/setup-gate.ts";
+import {
+	cleanDuplicateResponse,
+	kyselyDuplicateStore,
+	matchDuplicateCollection,
+	type DuplicateCleanupStore,
+} from "./duplicate-cleanup.ts";
 import { NOINDEX, withNoindex } from "./robots.ts";
 
 export { SETUP_GATE_COOKIE, issueSetupGateCookie, matches, verifySetupGateCookie };
@@ -34,6 +40,13 @@ export interface AdminMiddlewareEnv {
 export interface AdminMiddlewareOptions {
 	getEnv?: () => AdminMiddlewareEnv;
 	isDev?: boolean;
+	/** Test seam: how to clear legacy fields on duplicated entries (default: `locals.emdash.db`). */
+	getDuplicateStore?: (locals: unknown) => DuplicateCleanupStore | undefined;
+}
+
+function defaultDuplicateStore(locals: unknown): DuplicateCleanupStore | undefined {
+	const db = (locals as { emdash?: { db?: unknown } } | undefined)?.emdash?.db;
+	return db ? kyselyDuplicateStore(db) : undefined;
 }
 
 /**
@@ -54,11 +67,28 @@ const defaultIsDev = Boolean(
 export function createAdminMiddleware(options: AdminMiddlewareOptions = {}) {
 	const getEnv = options.getEnv ?? (() => process.env as AdminMiddlewareEnv);
 	const isDev = options.isDev ?? defaultIsDev;
+	const getDuplicateStore = options.getDuplicateStore ?? defaultDuplicateStore;
 
 	return defineMiddleware(async (context, next) => {
 		const env = getEnv();
 		const pathname = normalize(context.url.pathname);
 		if (pathname === null) return new Response("Bad request", { status: 400 });
+
+		// GON-280: EmDash's duplicate endpoint copies custom fields verbatim (including hidden legacy_id /
+		// legacy_date) and runs no plugin hooks. Clear them on the new draft before returning to the editor.
+		if (context.request.method.toUpperCase() === "POST") {
+			const duplicateCollection = matchDuplicateCollection(pathname);
+			if (duplicateCollection) {
+				const res = await next();
+				return withNoindex(
+					await cleanDuplicateResponse({
+						collection: duplicateCollection,
+						response: res,
+						store: getDuplicateStore(context.locals),
+					}),
+				);
+			}
+		}
 
 		if (!GATED.some((re) => re.test(pathname))) return withRobots(next);
 		if (isDev) return withRobots(next);
