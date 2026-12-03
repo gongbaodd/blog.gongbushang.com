@@ -1,0 +1,5 @@
+/* Inline invalid state for the posts editor slug input (GON-276). Uses Kumo's danger token. */
+input[data-settings-field="slug"][data-post-slug-invalid="true"] {
+	--tw-ring-color: var(--color-kumo-danger);
+	box-shadow: 0 0 0 1.5px var(--color-kumo-danger);
+}
