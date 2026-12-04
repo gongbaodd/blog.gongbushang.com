@@ -13,6 +13,7 @@ import { buildInfo } from "./src/build-info/plugin.ts";
 import { podcastSync } from "./src/podcast-sync/plugin.ts";
 import { markdownEditor } from "./src/markdown-editor/plugin.ts";
 import { postFields } from "./src/post-fields/plugin.ts";
+import { galleryFields } from "./src/gallery-fields/plugin.ts";
 import { rebuildOnPublish } from "./src/rebuild-on-publish.ts";
 
 // Public origin for passkey RP ID & outbound links: resolved at runtime via EMDASH_SITE_URL / SITE_URL too.
@@ -57,7 +58,7 @@ export default defineConfig({
 			// when the runtime env does not exist. Without the env the button ends on a "provider not configured" login error.
 			// Who may sign in is decided by ADMIN_ALLOWED_EMAILS (src/outer.ts).
 			authProviders: [google()],
-			plugins: [rebuildOnPublish(), serviceDashboards(), podcastSync(), markdownEditor(), postFields(), buildInfo()],
+			plugins: [rebuildOnPublish(), serviceDashboards(), podcastSync(), markdownEditor(), postFields(), galleryFields(), buildInfo()],
 			mediaProviders: [localMedia({ enabled: false }), cloudinaryMedia({ folder: "growgen" })],
 		}),
 	],
