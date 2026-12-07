@@ -59,7 +59,7 @@ describe("resolveVersionState", () => {
 describe("describeVersion", () => {
 	it("uses the agreed wording", () => {
 		expect(describeVersion({ status: "up-to-date", running: A }).headline).toBe("Up to date");
-		expect(describeVersion({ status: "outdated", running: A, latest: B }).headline).toBe("A newer admin image is available (sha-bbbbbbb), redeploy on Altare");
+		expect(describeVersion({ status: "outdated", running: A, latest: B }).headline).toBe("A newer admin image is available (sha-bbbbbbb), redeploy on Render");
 		expect(describeVersion({ status: "unknown", running: A, reason: "GitHub is unreachable" }).headline).toBe("Couldn't check for the latest version (GitHub is unreachable)");
 		expect(describeVersion({ status: "dev" }).headline).toBe("dev build");
 	});

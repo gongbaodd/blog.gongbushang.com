@@ -1,8 +1,8 @@
 /**
  * Cloudflare Access JWT validation for the Node admin (D12, INF-9 review).
  *
- * Recommended exposure is a Cloudflare Tunnel (cloudflared) to a private container with no published port, behind an Access
- * application. Access then sends `Cf-Access-Jwt-Assertion` on every request. That header is only trustworthy if the origin
+ * Online exposure uses a proxied custom domain (e.g. Render custom domain behind Cloudflare Proxy + Access).
+ * Access then sends `Cf-Access-Jwt-Assertion` on every request. That header is only trustworthy if the origin
  * verifies it, so we verify signature (JWKS from the team domain), issuer, audience and expiry here instead of trusting its presence.
  *
  *   CF_ACCESS_TEAM_DOMAIN  `<team>` or `<team>.cloudflareaccess.com` (nothing else is accepted)
@@ -12,8 +12,8 @@
  * project ref detected by scripts/start.mjs, which sets ADMIN_REQUIRE_ACCESS=1) unless the server listens on loopback only.
  * An unset HOST is NOT treated as loopback (the adapter may fall back to a build-time host); start.mjs pins HOST explicitly.
  *
- * Caveat: with HOST=127.0.0.1 and a cloudflared sidecar in the same network namespace, every request arrives from loopback and
- * origin verification is OFF. In containers bind 0.0.0.0 (the default image) and keep the port unpublished.
+ * Caveat: with HOST=127.0.0.1 every request arrives from loopback and origin verification is OFF.
+ * In containers bind 0.0.0.0 (the default image) so Access enforcement stays active for production targets.
  */
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 

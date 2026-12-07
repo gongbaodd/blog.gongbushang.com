@@ -96,7 +96,7 @@ export function describeVersion(state: VersionState): { headline: string; detail
 			return { headline: "Up to date", detail: `Running sha-${shortSha(state.running)}, the latest published admin image.` };
 		case "outdated":
 			return {
-				headline: `A newer admin image is available (sha-${shortSha(state.latest)}), redeploy on Altare`,
+				headline: `A newer admin image is available (sha-${shortSha(state.latest)}), redeploy on Render`,
 				detail: `Running sha-${shortSha(state.running)}.`,
 			};
 		case "unknown":
