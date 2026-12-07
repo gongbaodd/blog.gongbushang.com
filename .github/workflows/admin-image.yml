@@ -1,6 +1,6 @@
-# Builds apps/admin/Dockerfile and publishes it to GHCR so Altare can pull it (GON-212).
+# Builds apps/admin/Dockerfile and publishes it to GHCR so Render can pull it (GON-212, GON-297).
 # The image is environment-agnostic and holds no secrets: DATABASE_URL, EMDASH_ENCRYPTION_KEY, Cloudinary, GitHub dispatch and
-# Cloudflare Access values are runtime env vars set only in the Altare console (check:secrets in admin-ci guards the build output).
+# Cloudflare Access values are runtime env vars set only in the Render dashboard (check:secrets in admin-ci guards the build output).
 # The GHCR package is public; the source repo is public too, so the image reveals nothing the repo does not.
 # Actions are pinned by commit SHA. Re-resolve with:
 #   gh api repos/<owner>/<repo>/git/ref/tags/<tag>   (dereference annotated tags with git/tags/<sha>)

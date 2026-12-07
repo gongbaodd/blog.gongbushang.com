@@ -2,7 +2,7 @@
 
 The public Cloudflare Worker (`apps/web`) serves static prerendered pages only and locks down `/_emdash/*` with a 404 because EmDash's authenticated admin routes exceed the 10 ms CPU limit on Cloudflare Workers Free.
 
-`apps/admin` is a minimal, EmDash-only Astro application built with `@astrojs/node` (`mode: "standalone"`) and `emdash/db` `postgres()`. It runs as a production Node server (`node scripts/start.mjs`, which checks the environment then loads `dist/server/entry.mjs`) inside Docker—either locally via `docker compose` or on a free-tier container host (such as Altare's 4 GB RAM free tier behind Cloudflare Access)—with zero blog UI, Three.js, Rapier, Shiki, Mermaid, or Chromium dependencies.
+`apps/admin` is a minimal, EmDash-only Astro application built with `@astrojs/node` (`mode: "standalone"`) and `emdash/db` `postgres()`. It runs as a production Node server (`node scripts/start.mjs`, which checks the environment then loads `dist/server/entry.mjs`) inside Docker—either locally via `docker compose` or on a free-tier container host (Render.com free web service behind Cloudflare Access)—with zero blog UI, Three.js, Rapier, Shiki, Mermaid, or Chromium dependencies.
 
 For the host-native `astro dev` workflow (`pnpm admin:local|production`), see [`admin.md`](./admin.md).
 
@@ -71,41 +71,41 @@ docker compose down
 
 ---
 
-## 3. Hosting online (e.g. Altare 4 GB free tier behind Cloudflare Access)
+## 3. Hosting online (Render.com free tier behind Cloudflare Access)
 
-If you want to edit from any device without running Docker locally, deploy `apps/admin/Dockerfile` to a free-tier container host such as **Altare** (4 GB RAM free tier) or any OCI container platform.
+If you want to edit from any device without running Docker locally, deploy `apps/admin/Dockerfile` to a free-tier container host such as **Render.com** (512 MB RAM free web service) or any OCI container platform.
 
-### Build & container settings (for hosts that build from source; Altare pulls the GHCR image instead)
+### Build & container settings (for hosts that build from source; Render can pull the GHCR image instead)
 
 - **Dockerfile path**: `apps/admin/Dockerfile`
 - **Build context**: monorepo root (`.`)
 - **Command**: `node scripts/start.mjs` (runs as non-root `node` user; **never** run `astro dev` in a container)
-- **Port**: `4322` (`HOST=0.0.0.0`, `PORT=4322`)
+- **Port**: `4322` (`HOST=0.0.0.0`, `PORT=4322`; Render may inject its own `PORT`, which Astro's Node adapter honours)
 - **Healthcheck**: `GET /healthz` (HTTP `200`, body exactly `{"ok":true}`; it names no service or environment because it is unauthenticated (SEC-08), and it does not query Postgres, so it won't prevent Supabase idle pause or fail before migrations)
 - **Database connection**: Supabase direct hosts (`db.<ref>.supabase.co`) are IPv6-only; container platforms without IPv6 egress **must** use the Supabase **IPv4 session pooler** URL (port `5432`) as `DATABASE_URL`.
 
-### Altare deployment (GON-212)
+### Render deployment (GON-297)
 
-The target is a single container on Altare, managed from [console.altare.gg](https://console.altare.gg), served at `https://admin.growgen.xyz`.
+The target is a single container on Render.com (replacing Altare from GON-212), served at `https://admin.growgen.xyz` behind Cloudflare Proxy + Cloudflare Access.
 
-1. **Image.** `.github/workflows/admin-image.yml` publishes `ghcr.io/gongbaodd/growgen-admin` on every admin change to `master` (tags `sha-<short>` and `latest`), or on demand with `gh workflow run admin-image.yml --ref master`. After the first run, make the package **public** once (GitHub → Packages → growgen-admin → Package settings → Change visibility), so Altare can pull it without credentials. The image holds no secrets (`check:secrets` guards that).
-2. **Altare service.** Image `ghcr.io/gongbaodd/growgen-admin:latest` (or a `sha-` tag to pin), port `4322`, health check `GET /healthz`.
-3. **Secrets live only in Altare's environment variables**, typed by the owner in the console. They are never in the image, the repo or GitHub: `DATABASE_URL` (IPv4 session pooler), `EMDASH_ENCRYPTION_KEY` (= `EMDASH_PRODUCTION_ENCRYPTION_KEY`), `CLOUDINARY_*`, `GITHUB_DISPATCH_TOKEN`, plus `SITE_ENV=production`, `ADMIN_CONFIRM_PRODUCTION=yes`, `SUPABASE_PRODUCTION_REF`, `EMDASH_SITE_URL=https://admin.growgen.xyz`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `CF_TUNNEL_TOKEN`, `HOST=0.0.0.0`. Leave `SETUP_TOKEN` empty.
-4. **Hostname: Cloudflare Tunnel inside the container (GON-230).** Altare gives the container only an IP:port and cannot serve a custom domain over HTTPS, and Cloudflare's proxy cannot forward to an arbitrary port. The image therefore ships `cloudflared`, and `scripts/start.mjs` starts it when `CF_TUNNEL_TOKEN` is set. In Zero Trust → **Networks → Tunnels → Create a tunnel → Cloudflared**, copy the token into Altare's `CF_TUNNEL_TOKEN`, and add the public hostname `admin.growgen.xyz` → `http://localhost:4322` (Cloudflare creates the DNS record). Altare's own port is then unused. The token reaches only the `cloudflared` child process (as `TUNNEL_TOKEN`); the database URL, encryption key and other secrets are stripped from its environment, and if `cloudflared` exits the container exits so Altare restarts it. On a host that does serve custom domains, a proxied DNS record to the host's URL works instead and `CF_TUNNEL_TOKEN` stays empty.
+1. **Image.** `.github/workflows/admin-image.yml` publishes `ghcr.io/gongbaodd/growgen-admin` on every admin change to `master` (tags `sha-<short>` and `latest`), or on demand with `gh workflow run admin-image.yml --ref master`. After the first run, make the package **public** once (GitHub → Packages → growgen-admin → Package settings → Change visibility), so Render can pull it without credentials. The image holds no secrets (`check:secrets` guards that).
+2. **Render web service.** Image `ghcr.io/gongbaodd/growgen-admin:latest` (or a `sha-` tag to pin), Health Check Path `GET /healthz`. Render free services spin down after 15 minutes of inactivity and wake automatically on the next inbound HTTP request to `https://admin.growgen.xyz`.
+3. **Secrets live only in Render's environment variables**, typed by the owner in the dashboard. They are never in the image, the repo or GitHub: `DATABASE_URL` (IPv4 session pooler), `EMDASH_ENCRYPTION_KEY` (= `EMDASH_PRODUCTION_ENCRYPTION_KEY`), `CLOUDINARY_*`, `GITHUB_DISPATCH_TOKEN`, plus `SITE_ENV=production`, `ADMIN_CONFIRM_PRODUCTION=yes`, `SUPABASE_PRODUCTION_REF`, `EMDASH_SITE_URL=https://admin.growgen.xyz`, `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `HOST=0.0.0.0`. Leave `SETUP_TOKEN` empty.
+4. **Hostname: Render Custom Domain + Cloudflare Proxy (no tunnel).** Add `admin.growgen.xyz` in Render → **Settings → Custom Domains**, and create a Cloudflare `CNAME` `admin` → `<service>.onrender.com`. Start with **DNS-only (grey cloud)** briefly so Render can verify the domain and issue its Let's Encrypt certificate without Cloudflare Access blocking `/.well-known/acme-challenge/*` (the origin still returns `403` without a valid Access JWT). Once Render shows **Certificate Issued**, switch the CNAME to **Proxied (orange cloud)** and ensure Cloudflare SSL/TLS mode is **Full** or **Full (strict)**. Add a Cloudflare Access **Bypass** application/policy for `admin.growgen.xyz/.well-known/acme-challenge/*` so 90-day Let's Encrypt renewals continue working automatically (Render intercepts that path at its edge; it never reaches the container).
 5. **Cloudflare Access** self-hosted application on `admin.growgen.xyz` (below). Copy its team domain and AUD into step 3.
 6. **Which build is running (GON-273).** Signed-in users see an **Admin build** widget on the dashboard (and a page of the same name in the sidebar). The workflow bakes the commit into the image (`BUILD_SHA`, `BUILD_TIME` build-args, runtime ENV), and the plugin (`apps/admin/src/build-info/`) compares it with the head commit of the last successful `admin-image` run on `master` (GitHub API, cached 5 minutes; failures retry after 1 minute). It is compared against the last image build, not the `master` head, because docs-only commits build no image. Readings:
    - **Up to date**: running the latest published image.
-   - **A newer admin image is available (sha-xxxxxxx), redeploy on Altare**: pull `latest` again (or pin the shown `sha-` tag) in the Altare console.
-   - **Couldn't check for the latest version (reason)**: GitHub was unreachable or rate limited (60 requests an hour per IP without a token). This says nothing about whether the build is current. Optionally set a read-only `ADMIN_VERSION_CHECK_TOKEN` (a fine-grained PAT with no permissions beyond public read) in Altare to lift the limit; it is never required.
+   - **A newer admin image is available (sha-xxxxxxx), redeploy on Render**: trigger a manual deploy in the Render dashboard to pull `latest` again (or pin the shown `sha-` tag).
+   - **Couldn't check for the latest version (reason)**: GitHub was unreachable or rate limited (60 requests an hour per IP without a token). This says nothing about whether the build is current. Optionally set a read-only `ADMIN_VERSION_CHECK_TOKEN` (a fine-grained PAT with no permissions beyond public read) in Render to lift the limit; it is never required.
    - **dev build**: no commit baked in (`pnpm --filter admin dev`, or a local `docker build` without `--build-arg BUILD_SHA=<40-hex sha>`).
 
    The widget is Block Kit served through the plugin's `admin` route, so it sits behind the Access gate and EmDash sign-in; `/healthz` still answers only `{"ok":true}`.
 
 ### Origin protection (SEC-08)
 
-Cloudflare Access is a policy on the hostname, so it does not by itself stop someone opening the Altare URL directly. The origin closes that gap: with `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD` set, every request except `/healthz` and `/robots.txt` must carry a valid `Cf-Access-Jwt-Assertion` signed for this application, or gets `403` (section 6, `src/outer.ts`). A production target listening beyond loopback refuses to serve anything (`503`) until both are set. A direct hit on the Altare IP:port therefore reaches no admin page, whether or not the tunnel is used.
+Cloudflare Access is a policy on the hostname, so it does not by itself stop someone opening the Render `*.onrender.com` URL directly. The origin closes that gap: with `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD` set, every request except `/healthz` and `/robots.txt` must carry a valid `Cf-Access-Jwt-Assertion` signed for this application, or gets `403` (section 6, `src/outer.ts`). A production target listening beyond loopback refuses to serve anything (`503`) until both are set. A direct hit on `<service>.onrender.com` therefore reaches no admin page.
 
-Passkeys are bound to the hostname: enroll them on `https://admin.growgen.xyz` only, never on the Altare URL.
+Passkeys are bound to the hostname: enroll them on `https://admin.growgen.xyz` only, never on the `*.onrender.com` URL.
 
 The admin is never indexable, in any environment (SEC-06): every response carries `X-Robots-Tag: noindex, nofollow` and `/robots.txt` is `Disallow: /`, whatever `SITE_ENV` says.
 
@@ -141,7 +141,7 @@ Google sign-in sits next to passkeys. It uses EmDash 1.6.0's built-in Google pro
 2. Credentials, Create OAuth client ID, type Web application. Authorized redirect URIs (exact origin of `EMDASH_SITE_URL`):
    - local: `http://localhost:4322/_emdash/api/auth/oauth/google/callback`
    - production: `https://admin.growgen.xyz/_emdash/api/auth/oauth/google/callback`
-3. Set these as runtime env (local `apps/admin/.env`, production the Altare console), never in the image or the repo:
+3. Set these as runtime env (local `apps/admin/.env`, production the Render dashboard), never in the image or the repo:
    - `EMDASH_OAUTH_GOOGLE_CLIENT_ID`, `EMDASH_OAUTH_GOOGLE_CLIENT_SECRET` (EmDash's own names; the ticket's `GOOGLE_OAUTH_*` are not read)
    - `ADMIN_ALLOWED_EMAILS`: comma-separated Google emails, case-insensitive. Empty or unset refuses every Google sign-in.
 4. Restart the container. The login page shows "Sign in with Google" (the button is always registered; without the env it ends on a "provider not configured" error).
@@ -182,7 +182,7 @@ The `markdown-editor` native plugin (`apps/admin/src/markdown-editor/`) replaces
 
 ## 6. Safety rails and access control (INF-9 review fixes)
 
-**Required exposure: Cloudflare Access with origin JWT verification (SEC-08).** Put the hostname behind a Cloudflare Access application and set `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD`. The origin verifies the Access JWT itself (below), so the container's own provider URL or a misrouted port is not an open admin. A Cloudflare Tunnel (`CF_TUNNEL_TOKEN`, section 3) is needed when the host cannot serve the custom hostname, as on Altare.
+**Required exposure: Cloudflare Access with origin JWT verification (SEC-08).** Put the hostname behind a Cloudflare Access application and set `CF_ACCESS_TEAM_DOMAIN` + `CF_ACCESS_AUD`. The origin verifies the Access JWT itself (below), so the container's own provider URL (`*.onrender.com`) is not an open admin.
 
 | Variable | Effect |
 |---|---|
@@ -200,7 +200,7 @@ The `markdown-editor` native plugin (`apps/admin/src/markdown-editor/`) replaces
 
 **Public assets.** `/_astro/*` build assets are served by the Node adapter before middleware and are not behind Access; they contain no content or secrets.
 
-**Tunnel caveat.** Whether Access is enforced depends on `HOST`, not on where requests come from. The in-container `cloudflared` reaches the server on `localhost`, so keep `HOST=0.0.0.0` (the image default): with `HOST=127.0.0.1` a production target counts as loopback-only and the origin Access check is switched off.
+**Loopback caveat.** Whether Access is enforced depends on `HOST`, not on where requests come from. Keep `HOST=0.0.0.0` (the image default) in containers: with `HOST=127.0.0.1` a production target counts as loopback-only and the origin Access check is switched off.
 
 At start `scripts/start.mjs` connects with the runtime `DATABASE_URL` and logs `DB IDENTITY: SITE_ENV=... -> host:port/db (database, role)` (never the password) before the server listens. Check that line in `docker compose logs admin` before editing anything.
 
