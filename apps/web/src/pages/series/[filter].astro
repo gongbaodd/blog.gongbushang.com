@@ -1,19 +1,38 @@
 ---
 import BlogListPage from "../../components/BlogListPage.astro";
 import { FILTER_ENTRY } from "../../consts-list";
+import { getAllSeriesMeta } from "../../lib/content";
 import { seriesPages } from "../../lib/listing";
+import { pickSeriesFallbackCover, resolveSeriesSeo } from "../../lib/seo";
 
 export const prerender = true;
 export const getStaticPaths = seriesPages;
 
 const { filter } = Astro.params;
-const { posts } = Astro.props;
+const { posts, seriesName } = Astro.props;
+
+const seriesMeta = (await getAllSeriesMeta()).get(filter!);
+const displayName = seriesMeta?.title || seriesName || filter!;
+const seo = resolveSeriesSeo({
+	slug: filter!,
+	displayName,
+	description: seriesMeta?.description,
+	coverUrl: seriesMeta?.cover?.url,
+	fallbackPostCoverUrl: pickSeriesFallbackCover(posts),
+	postCount: posts.length,
+	seo: seriesMeta?.seo,
+	siteUrl: Astro.site?.origin,
+});
 ---
 
 <BlogListPage
-	subTitle={filter!}
+	subTitle={displayName}
 	totalCount={posts.length}
 	filter={filter!}
 	entryType={FILTER_ENTRY.SERIES}
 	posts={posts}
+	seo={seo}
+	content={seriesMeta ? { collection: "series", id: seriesMeta.dbId, slug: seriesMeta.id } : undefined}
+	heading={displayName}
+	intro={seriesMeta?.description}
 />

@@ -166,13 +166,17 @@ export async function tagPages(): Promise<(PageResult & { props: { tagName: stri
   }));
 }
 
-export async function seriesPages(): Promise<PageResult[]> {
-  const map = createPostMap(await getPostEntries(), (e) =>
-    e.data.series?.slug ? [e.data.series.slug] : [],
-  );
+export async function seriesPages(): Promise<(PageResult & { props: { seriesName: string } })[]> {
+  const names = new Map<string, string>();
+  const map = createPostMap(await getPostEntries(), (e) => {
+    const slug = e.data.series?.slug;
+    if (!slug) return [];
+    if (!names.has(slug) && e.data.series?.name) names.set(slug, e.data.series.name);
+    return [slug];
+  });
   return Array.from(map, ([filter, set]) => ({
     params: { filter },
-    props: { posts: sortByDate([...set]) },
+    props: { posts: sortByDate([...set]), seriesName: names.get(filter) ?? filter },
   }));
 }
 
