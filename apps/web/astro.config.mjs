@@ -46,7 +46,6 @@ export default defineConfig({
 				!/\/hero\//.test(page) &&
 				!/\/tag\//.test(page) &&
 				!/\/world\//.test(page) &&
-				!/\/series\//.test(page) &&
 				!isNoindexedPage(page, (noindexIds ??= readNoindexIds())),
 		}),
 		// client script only: renders <pre class="mermaid"> (our remark plugin is in src/lib/markdown.ts)

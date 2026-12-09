@@ -11,6 +11,7 @@ import BlogPlock from "../masonry/BlogPlock";
 import { SITE_DESCRIPTION, SITE_TITLE } from "../consts";
 import { FILTER_ENTRY, INITIAL_SSR_POSTS } from "../consts-list";
 import { toClients, type ListEntry } from "../lib/listing";
+import type { ResolvedSeo } from "../lib/seo";
 
 interface Props {
 	subTitle: string;
@@ -19,27 +20,59 @@ interface Props {
 	entryType?: FILTER_ENTRY;
 	/** Sorted entries of this list; the first few are rendered into the HTML. */
 	posts?: ListEntry[];
+	seo?: ResolvedSeo;
+	content?: { collection: string; id: string; slug?: string | null };
+	heading?: string;
+	intro?: string;
 }
 
-const { subTitle, filter, entryType, totalCount, posts = [] } = Astro.props;
+const { subTitle, filter, entryType, totalCount, posts = [], seo, content, heading, intro } = Astro.props;
 
 const initialPosts = await toClients(posts.slice(0, INITIAL_SSR_POSTS));
+
+const globalProps = seo
+	? {
+			title: seo.title,
+			pageTitle: seo.pageTitle,
+			description: seo.description,
+			image: seo.image,
+			canonical: seo.canonical,
+			robots: seo.robots,
+			content,
+		}
+	: {
+			title: `${SITE_TITLE} | ${subTitle}`,
+			description: SITE_DESCRIPTION,
+		};
 ---
 
-<Global title={`${SITE_TITLE} | ${subTitle}`} description={SITE_DESCRIPTION}>
+<Global {...globalProps}>
 	<Header />
 	<section id="blog-page" class="main">
 		<MantineMain client:load>
 			<GridWithMenu menuCol={{ base: 12, md: 1.2 }} contentCol={{ base: 12, md: 10.8 }}>
 				<BlogListMenu slot="menuNode" client:load />
-				<BlogPlock
-					totalCount={totalCount}
-					initialPosts={initialPosts}
-					entryType={entryType}
-					filter={filter}
-					slot="gridContent"
-					client:load
-				/>
+				<div slot="gridContent">
+					{
+						(heading || intro) && (
+							<header class="mb-6 space-y-2 px-4 md:px-0">
+								{heading && <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">{heading}</h1>}
+								{intro && (
+									<p class="max-w-3xl text-sm leading-relaxed text-[var(--mantine-color-dimmed)] sm:text-base">
+										{intro}
+									</p>
+								)}
+							</header>
+						)
+					}
+					<BlogPlock
+						totalCount={totalCount}
+						initialPosts={initialPosts}
+						entryType={entryType}
+						filter={filter}
+						client:load
+					/>
+				</div>
 			</GridWithMenu>
 			<Footer slug={filter} />
 		</MantineMain>

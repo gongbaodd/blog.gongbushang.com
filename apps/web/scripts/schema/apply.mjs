@@ -87,6 +87,20 @@ export const COLLECTIONS = [
       { slug: "color_set", label: "Colour set {bgColor,titleColor}", type: "json", widget: "post-fields:hidden" },
     ],
   },
+  {
+    // Companion metadata collection for the `series` taxonomy (GON-493): entry slug matches the
+    // `series` taxonomy term slug and supplies title, intro description, cover image, and SEO overrides.
+    slug: "series",
+    label: "Series",
+    labelSingular: "Series",
+    supports: ["drafts", "seo"],
+    urlPattern: "/series/{slug}",
+    fields: [
+      str("title", "Title", { required: true }),
+      text("description", "Description"),
+      { slug: "cover", label: "Cover image", type: "image" },
+    ],
+  },
 ];
 
 // `category` and `tag` exist from the starter seed. Cardinality (single/multi) is not part of an

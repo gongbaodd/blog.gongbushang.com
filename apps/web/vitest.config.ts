@@ -15,6 +15,7 @@ export default defineConfig({
 			"scripts/perf/*.test.ts",
 			"scripts/podcast/*.test.ts",
 			"scripts/schema/*.test.ts",
+			"scripts/seo/**/*.test.ts",
 			"scripts/sync/*.test.ts",
 			"tests/*.test.ts",
 		],
