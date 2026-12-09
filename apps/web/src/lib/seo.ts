@@ -160,3 +160,81 @@ export function resolvePostSeo(input: ResolveSeoInput): ResolvedSeo {
     noindex: Boolean(input.seo?.noIndex),
   };
 }
+
+export interface ResolveSeriesSeoInput {
+  slug: string;
+  displayName: string;
+  description?: string | null;
+  coverUrl?: string | null;
+  fallbackPostCoverUrl?: string | null;
+  postCount: number;
+  seo?: ContentSeo;
+  siteUrl?: string;
+}
+
+/**
+ * Resolve the head values of one series listing page through `getSeoMeta()`.
+ * Uses the series entry's description/cover when present, falling back to a generated summary
+ * and the first post's cover, with `_emdash_seo` panel overrides winning when set.
+ */
+export function resolveSeriesSeo(input: ResolveSeriesSeoInput): ResolvedSeo {
+  const trimmedDesc = input.description?.trim();
+  const defaultDescription =
+    trimmedDesc ||
+    `${input.displayName} — ${input.postCount} ${input.postCount === 1 ? "post" : "posts"} on GrowGen.`;
+  const defaultOgImage = input.coverUrl?.trim() || input.fallbackPostCoverUrl?.trim() || undefined;
+  const meta = getSeoMeta(
+    { data: { title: input.displayName }, seo: input.seo },
+    {
+      defaultTitle: `${SITE_TITLE} | ${input.displayName}`,
+      defaultDescription,
+      defaultOgImage,
+      siteUrl: input.siteUrl,
+      path: `/series/${input.slug}/`,
+    },
+  );
+  const title = meta.title;
+  return {
+    title,
+    pageTitle: meta.ogTitle || title,
+    description: meta.description ?? defaultDescription,
+    image: meta.ogImage,
+    canonical: meta.canonical,
+    robots: meta.robots,
+    noindex: Boolean(input.seo?.noIndex),
+  };
+}
+
+function coverUrlOf(cover: { url: string | { src: string } } | undefined): string | null {
+  if (!cover) return null;
+  const raw = typeof cover.url === "string" ? cover.url : cover.url?.src;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed || null;
+}
+
+/**
+ * Pick the fallback OG cover URL for a series from its posts: first post (with a cover)
+ * ordered by `series.number` ascending (finite numbers first), falling back to the first
+ * post in the input array that has a cover.
+ */
+export function pickSeriesFallbackCover(
+  posts: readonly { data: { series?: { number?: number }; cover?: { url: string | { src: string } } } }[],
+): string | null {
+  let bestNumber = Infinity;
+  let bestNumberedUrl: string | null = null;
+  let firstUrl: string | null = null;
+
+  for (const post of posts) {
+    const url = coverUrlOf(post.data.cover);
+    if (!url) continue;
+    if (firstUrl === null) firstUrl = url;
+    const num = post.data.series?.number;
+    if (typeof num === "number" && Number.isFinite(num) && num < bestNumber) {
+      bestNumber = num;
+      bestNumberedUrl = url;
+    }
+  }
+
+  return bestNumberedUrl ?? firstUrl;
+}

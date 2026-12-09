@@ -34,6 +34,7 @@ export type EmDashPostData = EmDashCollections["posts"];
 export type EmDashPodcastData = EmDashCollections["podcasts"];
 export type EmDashGalleryData = EmDashCollections["gallery"];
 export type EmDashPageData = EmDashCollections["pages"];
+export type EmDashSeriesData = EmDashCollections["series"];
 
 /** Featured image object shape from EmDash's `image` field on `posts`. */
 export type EmDashFeaturedImage = NonNullable<EmDashPostData["featured_image"]>;
@@ -43,6 +44,7 @@ export type EmDashPostEntry = ContentEntry<EmDashPostData>;
 export type EmDashPodcastEntry = ContentEntry<EmDashPodcastData>;
 export type EmDashGalleryEntry = ContentEntry<EmDashGalleryData>;
 export type EmDashPageEntry = ContentEntry<EmDashPageData>;
+export type EmDashSeriesEntry = ContentEntry<EmDashSeriesData>;
 
 /** Structural input accepted by `mapPost`: satisfied by `EmDashPostEntry` and lightweight fixtures. */
 export type PostEntryDataInput = Partial<Omit<EmDashPostData, "terms" | "featured_image">> & {
@@ -83,6 +85,18 @@ export type PageEntryDataInput = Partial<EmDashPageData>;
 export interface PageEntryInput {
   id: string;
   data: PageEntryDataInput;
+}
+
+/** Structural input accepted by `mapSeries`: satisfied by `EmDashSeriesEntry` and lightweight fixtures. */
+export type SeriesEntryDataInput = Partial<Omit<EmDashSeriesData, "cover">> & {
+  cover?: Pick<EmDashFeaturedImage, "src" | "alt"> | EmDashFeaturedImage | null;
+  /** Database ULID (`entry.id` is the slug); `_emdash_seo` is keyed by this. */
+  id?: string;
+};
+
+export interface SeriesEntryInput {
+  id: string;
+  data: SeriesEntryDataInput;
 }
 
 export type { ContentEntry, PortableTextBlock, TaxonomyTerm };

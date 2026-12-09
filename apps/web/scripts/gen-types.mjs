@@ -92,6 +92,14 @@ export const CANONICAL_COLLECTIONS = [
       { slug: "legacy_frontmatter_extra", type: "json", required: false },
     ],
   },
+  {
+    slug: "series",
+    fields: [
+      { slug: "title", type: "string", required: true },
+      { slug: "description", type: "text", required: false },
+      { slug: "cover", type: "image", required: false },
+    ],
+  },
 ];
 
 function pascalCase(str) {

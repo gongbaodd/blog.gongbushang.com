@@ -8,7 +8,9 @@ import {
   hasSeoOverride,
   isMissingTableError,
   loadSeoByContentId,
+  pickSeriesFallbackCover,
   resolvePostSeo,
+  resolveSeriesSeo,
   rowToSeo,
   type ContentSeo,
 } from "./seo";
@@ -180,5 +182,125 @@ describe("readNoindexIds", () => {
     expect(String(warn.mock.calls[0]![0])).toContain("missing");
     expect(String(warn.mock.calls[1]![0])).toContain("corrupt");
     warn.mockRestore();
+  });
+});
+
+describe("resolveSeriesSeo", () => {
+  const seriesBase = {
+    slug: "linear-algebra",
+    displayName: "Linear Algebra",
+    postCount: 5,
+    siteUrl: "https://growgen.xyz",
+  };
+
+  test("defaults without description, cover, or SEO panel", () => {
+    const r = resolveSeriesSeo(seriesBase);
+    expect(r.title).toBe("GrowGen | 给我整 | Linear Algebra");
+    expect(r.pageTitle).toBe(r.title);
+    expect(r.description).toBe("Linear Algebra — 5 posts on GrowGen.");
+    expect(r.image).toBeNull();
+    expect(r.canonical).toBe("https://growgen.xyz/series/linear-algebra/");
+    expect(r.noindex).toBe(false);
+    expect(r.robots).toBeNull();
+  });
+
+  test("uses singular 'post' when postCount is 1", () => {
+    const r = resolveSeriesSeo({ ...seriesBase, postCount: 1 });
+    expect(r.description).toBe("Linear Algebra — 1 post on GrowGen.");
+  });
+
+  test("uses trimmed description when non-empty and falls back when whitespace-only", () => {
+    expect(resolveSeriesSeo({ ...seriesBase, description: "  Notes on vectors.  " }).description).toBe(
+      "Notes on vectors.",
+    );
+    expect(resolveSeriesSeo({ ...seriesBase, description: "   " }).description).toBe(
+      "Linear Algebra — 5 posts on GrowGen.",
+    );
+  });
+
+  test("prefers coverUrl over fallbackPostCoverUrl", () => {
+    expect(
+      resolveSeriesSeo({
+        ...seriesBase,
+        coverUrl: "https://cdn.example/series.jpg",
+        fallbackPostCoverUrl: "https://cdn.example/post.jpg",
+      }).image,
+    ).toBe("https://cdn.example/series.jpg");
+    expect(
+      resolveSeriesSeo({
+        ...seriesBase,
+        coverUrl: null,
+        fallbackPostCoverUrl: "https://cdn.example/post.jpg",
+      }).image,
+    ).toBe("https://cdn.example/post.jpg");
+  });
+
+  test("SEO panel overrides title, description, image, canonical, and noIndex", () => {
+    const r = resolveSeriesSeo({
+      ...seriesBase,
+      description: "Series intro",
+      coverUrl: "https://cdn.example/series.jpg",
+      seo: {
+        title: "Custom Series Title",
+        description: "Custom series description",
+        image: "https://cdn.example/og.png",
+        canonical: "https://example.org/series/linear-algebra/",
+        noIndex: true,
+      },
+    });
+    expect(r.title).toBe("Custom Series Title");
+    expect(r.pageTitle).toBe("Custom Series Title");
+    expect(r.description).toBe("Custom series description");
+    expect(r.image).toBe("https://cdn.example/og.png");
+    expect(r.canonical).toBe("https://example.org/series/linear-algebra/");
+    expect(r.noindex).toBe(true);
+    expect(r.robots).toBe("noindex, nofollow");
+  });
+
+  test("an empty SEO panel row changes nothing", () => {
+    expect(resolveSeriesSeo({ ...seriesBase, seo: none })).toEqual(resolveSeriesSeo(seriesBase));
+  });
+});
+
+describe("pickSeriesFallbackCover", () => {
+  test("returns null for empty list or posts without covers", () => {
+    expect(pickSeriesFallbackCover([])).toBeNull();
+    expect(pickSeriesFallbackCover([{ data: {} }, { data: { series: { number: 1 } } }])).toBeNull();
+  });
+
+  test("picks the lowest finite series.number with a cover, skipping coverless posts", () => {
+    const posts = [
+      { data: { series: { number: 3 }, cover: { url: "https://cdn.example/3.jpg" } } },
+      { data: { series: { number: 1 } } },
+      { data: { series: { number: 2 }, cover: { url: "https://cdn.example/2.jpg" } } },
+    ];
+    expect(pickSeriesFallbackCover(posts)).toBe("https://cdn.example/2.jpg");
+  });
+
+  test("prefers finite numbers (including 0) over unnumbered or non-finite posts", () => {
+    const posts = [
+      { data: { cover: { url: "https://cdn.example/unnumbered.jpg" } } },
+      { data: { series: { number: Number.NaN }, cover: { url: "https://cdn.example/nan.jpg" } } },
+      { data: { series: { number: 0 }, cover: { url: "https://cdn.example/zero.jpg" } } },
+    ];
+    expect(pickSeriesFallbackCover(posts)).toBe("https://cdn.example/zero.jpg");
+  });
+
+  test("falls back to first post with a cover when no post has a finite series.number", () => {
+    const posts = [
+      { data: {} },
+      { data: { cover: { url: "   " } } },
+      { data: { cover: { url: "https://cdn.example/first.jpg" } } },
+      { data: { cover: { url: "https://cdn.example/second.jpg" } } },
+    ];
+    expect(pickSeriesFallbackCover(posts)).toBe("https://cdn.example/first.jpg");
+  });
+
+  test("supports { src: string } cover URLs", () => {
+    const posts = [
+      { data: { series: { number: 2 }, cover: { url: { src: "https://cdn.example/obj2.jpg" } } } },
+      { data: { series: { number: 1 }, cover: { url: { src: "https://cdn.example/obj1.jpg" } } } },
+    ];
+    expect(pickSeriesFallbackCover(posts)).toBe("https://cdn.example/obj1.jpg");
   });
 });

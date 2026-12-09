@@ -9,7 +9,7 @@ import {
 } from "emdash";
 import { remark } from "remark";
 import strip from "strip-markdown";
-import { loadSeoByContentId, type ContentSeo } from "./seo";
+import { isMissingTableError, loadSeoByContentId, type ContentSeo } from "./seo";
 import { optimizeCloudinaryUrl, optimizeCoverUrl } from "./cloudinary";
 import { assertUniquePostUrls, newPostId } from "./post-id";
 import {
@@ -32,6 +32,7 @@ import type {
   PostEntryInput,
   PostFrontmatterExtra,
   PostTaxonomies,
+  SeriesEntryInput,
 } from "../types/emdash";
 
 export type {
@@ -46,6 +47,8 @@ export type {
   EmDashPodcastEntry,
   EmDashPostData,
   EmDashPostEntry,
+  EmDashSeriesData,
+  EmDashSeriesEntry,
   GalleryEntryDataInput,
   GalleryEntryInput,
   PageEntryDataInput,
@@ -56,6 +59,8 @@ export type {
   PostEntryInput,
   PostFrontmatterExtra,
   PostTaxonomies,
+  SeriesEntryDataInput,
+  SeriesEntryInput,
   TaxonomyName,
   TaxonomyTermRef,
 } from "../types/emdash";
@@ -163,6 +168,18 @@ export interface PageEntry {
   slug: string | null;
   title: string;
   content: PortableTextBlock[];
+}
+
+/** Companion metadata for a `series` taxonomy term, loaded from the `series` collection (GON-493). */
+export interface SeriesMeta {
+  /** Slug (`entry.id`), matching the `series` taxonomy term slug. */
+  id: string;
+  /** Database ULID (`entry.data.id`): the key of `_emdash_seo`. */
+  dbId: string;
+  title: string;
+  description?: string;
+  cover?: { url: string; alt: string };
+  seo?: ContentSeo;
 }
 
 // -----------------------------------------------------------------------------
@@ -425,6 +442,23 @@ export function mapPage(entry: PageEntryInput): PageEntry {
   };
 }
 
+/** Map one EmDash `series` entry; returns undefined if it has no usable slug. */
+export function mapSeries(entry: SeriesEntryInput): SeriesMeta | undefined {
+  const id = entry.id.trim();
+  if (!id) return undefined;
+  const d = entry.data;
+  const title = typeof d.title === "string" ? d.title.trim() : "";
+  const description = typeof d.description === "string" && d.description.trim() ? d.description.trim() : undefined;
+  const cover = extractCover(d.cover);
+  return {
+    id,
+    dbId: typeof d.id === "string" ? d.id : "",
+    title,
+    ...(description ? { description } : {}),
+    ...(cover ? { cover } : {}),
+  };
+}
+
 // -----------------------------------------------------------------------------
 // Paginated EmDash collection readers
 // -----------------------------------------------------------------------------
@@ -507,6 +541,60 @@ export async function getAllGallery(): Promise<GalleryEntry[]> {
 export async function getAllPages(): Promise<PageEntry[]> {
   const entries = await fetchAllCollection("pages");
   return entries.map(mapPage);
+}
+
+function isMissingSeriesCollectionError(error: unknown): boolean {
+  if (isMissingTableError(error)) return true;
+  const e = error as { code?: unknown; message?: unknown } | null;
+  if (e?.code === "COLLECTION_NOT_FOUND" || e?.code === "NOT_FOUND") return true;
+  const m = typeof e?.message === "string" ? e.message.toLowerCase() : "";
+  return m.includes("not found") && m.includes("collection");
+}
+
+let seriesMetaCache: Promise<Map<string, SeriesMeta>> | undefined;
+
+async function fetchAllSeriesMeta(): Promise<Map<string, SeriesMeta>> {
+  const out = new Map<string, SeriesMeta>();
+  let entries: ContentEntry<EmDashCollections["series"]>[];
+  try {
+    entries = await fetchAllCollection("series", "published");
+  } catch (err) {
+    if (isMissingSeriesCollectionError(err)) return out;
+    throw err;
+  }
+  const seoById = await loadSeoByContentId("series");
+  for (const e of entries) {
+    const status = (e.data as { status?: unknown }).status;
+    if (typeof status === "string" && status !== "published") continue;
+    const meta = mapSeries(e);
+    if (!meta) continue;
+    const seo = meta.dbId ? seoById.get(meta.dbId) : undefined;
+    if (seo) meta.seo = seo;
+    out.set(meta.id, meta);
+  }
+  return out;
+}
+
+/**
+ * All published `series` metadata entries keyed by slug, with `_emdash_seo` overrides attached.
+ * Gracefully returns an empty Map if the `series` collection/table does not exist yet.
+ * Memoised per build process, except in dev (and after a failure, which evicts the cached promise).
+ */
+export function getAllSeriesMeta(): Promise<Map<string, SeriesMeta>> {
+  if (import.meta.env?.DEV) return fetchAllSeriesMeta();
+  if (!seriesMetaCache) {
+    const p = fetchAllSeriesMeta();
+    seriesMetaCache = p;
+    p.catch(() => {
+      if (seriesMetaCache === p) seriesMetaCache = undefined;
+    });
+  }
+  return seriesMetaCache;
+}
+
+/** Test hook: forget memoised series metadata. */
+export function clearSeriesMetaCache(): void {
+  seriesMetaCache = undefined;
 }
 
 // -----------------------------------------------------------------------------
