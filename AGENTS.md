@@ -28,6 +28,15 @@ When reading or writing Linear issues (team `GON`):
 
 - **Linear**: [.agents/skills/linear/SKILL.md](.agents/skills/linear/SKILL.md) — every issue carries exactly one `Agent` label (`agy-neon-4` by default, `agy-hydrogen-4` for research and reviews, `human`; the `claude-*` labels are retired) naming who handles it; work only your own label, hand off by relabelling with a comment; start every comment you post with your own label, e.g. `**[agy-neon-4]**`.
 
+## Delivery & Review Workflow
+
+When implementing a Linear ticket (`GON-*`), do **not** stop at a local branch waiting to be asked. Once implementation and checks (`typecheck`, `test`, `lint`) pass:
+
+1. **Commit everything belonging to the ticket** on the ticket branch (`gongbaodd/gon-<id>-...`), including any plan doc created in `docs/plan/` (never commit unrelated untracked files or `.env` files).
+2. **Push the branch and open a GitHub PR** against `master` using `gh pr create` — title includes `(GON-<id>)`, body includes summary, verification results, and any production rollout notes.
+3. **Move the Linear ticket to `In Review`**, attach the PR link, and post a signed comment (e.g. `**[agy-neon-4]**`) with the PR URL and check results.
+4. **Do not merge to `master`** — merges to protected branches are owner-only (`human`).
+
 ## Project Overview
 
 The site is [growgen.xyz](https://growgen.xyz), a personal blog built on the EmDash CMS (Astro). It went live on 2026-11-27 (CUT-1); the old `src/` Astro site, its packages and the content submodule were deleted in CUT-2.
