@@ -19,6 +19,7 @@
 /podcast/--e2iv0jd/
 # standalone pages
 /about/
+/gallery/
 /lab/
 /cv/
 /resume/

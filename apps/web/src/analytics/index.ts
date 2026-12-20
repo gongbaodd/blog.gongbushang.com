@@ -42,6 +42,7 @@ export function siteSection(pathname: string): string {
     case "series":
     case "year":
     case "about":
+    case "gallery":
       return first;
     case "tag":
     case "tags":

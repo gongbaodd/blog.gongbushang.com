@@ -161,7 +161,7 @@ describe("duplicate legacy field cleanup (GON-280)", () => {
 			]);
 		});
 
-		it("clears legacy_id on ec_podcasts and ec_gallery", async () => {
+		it("clears legacy_id on ec_podcasts and legacy_id + doc on ec_gallery", async () => {
 			const { db, updates } = createFakeKyselyDb();
 			const store = kyselyDuplicateStore(db);
 
@@ -186,7 +186,7 @@ describe("duplicate legacy field cleanup (GON-280)", () => {
 				},
 				{
 					table: "ec_gallery",
-					set: { legacy_id: null },
+					set: { legacy_id: null, doc: null },
 					where: [["id", "=", "01JNEWGAL"]],
 				},
 			]);
@@ -287,7 +287,7 @@ describe("duplicate legacy field cleanup (GON-280)", () => {
 			});
 		});
 
-		it("clears legacy_id (and preserves other fields) for duplicated podcasts and gallery items", async () => {
+		it("clears legacy_id on duplicated podcasts and legacy_id + doc on duplicated gallery items (preserving other fields)", async () => {
 			const { db, updates } = createFakeKyselyDb();
 			const mw = createAdminMiddleware({ getEnv: () => ({}), isDev: false });
 
@@ -332,6 +332,7 @@ describe("duplicate legacy field cleanup (GON-280)", () => {
 						data: {
 							title: "Photo (Copy)",
 							legacy_id: "03/15/sunset",
+							doc: "/2020/03/15/sunset",
 							file: "sunset.jpg",
 						},
 					}),
@@ -342,12 +343,13 @@ describe("duplicate legacy field cleanup (GON-280)", () => {
 			expect((await galRes.json()).data.item.data).toEqual({
 				title: "Photo (Copy)",
 				legacy_id: null,
+				doc: null,
 				file: "sunset.jpg",
 			});
 
 			expect(updates).toEqual([
 				{ table: "ec_podcasts", set: { legacy_id: null }, where: [["id", "=", "01JNEWPOD"]] },
-				{ table: "ec_gallery", set: { legacy_id: null }, where: [["id", "=", "01JNEWGAL"]] },
+				{ table: "ec_gallery", set: { legacy_id: null, doc: null }, where: [["id", "=", "01JNEWGAL"]] },
 			]);
 		});
 

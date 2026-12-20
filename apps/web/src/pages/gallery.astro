@@ -1,0 +1,31 @@
+---
+// /gallery/: single-year calendar flattened across all years (one ParticleHero image per MM-DD).
+import Global from "../layouts/Global.astro";
+import Header from "../header/Header.astro";
+import Footer from "../footer/Footer.astro";
+import MantineMain from "../components/MantineMain";
+import GalleryCalendar from "../components/GalleryCalendar";
+import { SITE_TITLE } from "../consts";
+import { getGalleryCalendar } from "../lib/listing";
+
+export const prerender = true;
+
+const months = await getGalleryCalendar();
+const totalPhotos = months.reduce(
+	(sum, month) => sum + month.days.filter((day) => day.image !== null).length,
+	0,
+);
+---
+
+<Global
+	title={`${SITE_TITLE} | Gallery`}
+	description={`Single-year photo gallery calendar with ${totalPhotos} captured days across all years.`}
+>
+	<Header />
+	<section id="gallery-page" class="main">
+		<MantineMain>
+			<GalleryCalendar months={months} client:load />
+			<Footer slug="gallery" />
+		</MantineMain>
+	</section>
+</Global>

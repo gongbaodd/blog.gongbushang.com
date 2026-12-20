@@ -1,0 +1,118 @@
+.wrapper {
+  width: 100%;
+}
+
+.monthsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-lg);
+}
+
+@media screen and (min-width: 48em) {
+  .monthsGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media screen and (min-width: 75em) {
+  .monthsGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.monthCard {
+  border: 1px solid var(--mantine-color-default-border);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-md);
+  background: var(--mantine-color-body);
+}
+
+.daysGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dayCellBase {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: var(--mantine-radius-sm);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  padding: 4px;
+  font-size: var(--mantine-font-size-xs);
+  line-height: 1;
+}
+
+.emptyDay {
+  border: 1px dashed var(--mantine-color-default-border);
+  color: var(--mantine-color-dimmed);
+  background: var(--mantine-color-default-hover);
+  opacity: 0.65;
+  user-select: none;
+}
+
+.populatedDay {
+  border: 1px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  appearance: none;
+  background-color: var(--mantine-color-dark-6);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease,
+    border-color 140ms ease;
+}
+
+.populatedDay:hover,
+.populatedDay:focus-visible {
+  transform: translateY(-1px) scale(1.03);
+  border-color: var(--mantine-primary-color-filled);
+  box-shadow: var(--mantine-shadow-sm);
+  z-index: 1;
+  outline: none;
+}
+
+.dayImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dayNumber {
+  position: relative;
+  z-index: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.populatedDay .dayNumber {
+  margin: 4px;
+  padding: 2px 5px;
+  border-radius: var(--mantine-radius-xs);
+  background: rgba(0, 0, 0, 0.56);
+  color: #ffffff;
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.modalImageFrame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 65vh;
+  border-radius: var(--mantine-radius-md);
+  overflow: hidden;
+  background-color: var(--mantine-color-dark-7);
+}
+
+.modalImage {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}

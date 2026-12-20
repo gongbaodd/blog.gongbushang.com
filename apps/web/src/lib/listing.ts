@@ -5,10 +5,17 @@
 import { getAllPosts, postExcerpt, type BlogPost } from "./content";
 import { legacy, postRecord, type PodcastEpisode } from "./legacy-data";
 import { optimizeCloudinaryUrl } from "./cloudinary";
-import { buildHeroGalleryImage, isPlaceholderTrace } from "./gallery";
-import { parseGalleryDoc } from "./gallery-doc";
+import {
+  buildGalleryCalendar,
+  buildHeroGalleryImage,
+  galleryTargetKey,
+  getGalleryEntries,
+  isPlaceholderTrace,
+  type GalleryCalendarDocTarget,
+} from "./gallery";
+import { parseGalleryDoc, resolveGalleryDocDateInfo } from "./gallery-doc";
 import { smartypants } from "./smartypants";
-import { tagSlug } from "./legacy-url";
+import { postParams, postPath, tagSlug } from "./legacy-url";
 import { INITIAL_SSR_POSTS, POST_COUNT_PER_PAGE } from "../consts-list";
 import {
   categoryLinks,
@@ -237,14 +244,8 @@ export async function latestCards(limit: number) {
 const DAY = 86_400_000;
 
 function galleryDocDate(doc: string, pubDates: Map<string, string>): Date | undefined {
-  const parsed = parseGalleryDoc(doc);
-  if (!parsed) return undefined;
-  if (parsed.kind === "podcast") {
-    const pub = pubDates.get(parsed.id);
-    const d = pub ? new Date(pub) : undefined;
-    return d && !Number.isNaN(d.getTime()) ? localMidnight(dateText(d)) : undefined;
-  }
-  return localMidnight(`${parsed.year}-${parsed.month}-${parsed.day}`);
+  const info = resolveGalleryDocDateInfo(doc, (id) => pubDates.get(id));
+  return info ? localMidnight(info.ymd) : undefined;
 }
 
 function dayOfYear(month: number, day: number): number {
@@ -316,6 +317,44 @@ function nearestGalleryEntry(now: Date, pubDates: Map<string, string>) {
   }
   return best;
 }
+
+export type {
+  GalleryCalendarDay,
+  GalleryCalendarDocTarget,
+  GalleryCalendarImage,
+  GalleryCalendarMonth,
+} from "./gallery";
+
+/** Single-year flattened gallery calendar (12 months, 366 days including Feb 29). */
+export const getGalleryCalendar = once(async () => {
+  const entries = await getAllEntries();
+  const targets = new Map<string, GalleryCalendarDocTarget>();
+  for (const e of entries) {
+    if (e.data.category === "podcast") {
+      targets.set(galleryTargetKey({ kind: "podcast", id: e.id }), {
+        kind: "podcast",
+        href: `/podcast/${encodeURIComponent(e.id)}/`,
+        title: e.title,
+      });
+      continue;
+    }
+    const params = postParams(e.id);
+    if (params) {
+      targets.set(galleryTargetKey({ kind: "post", ...params }), {
+        kind: "post",
+        href: postPath(e.id),
+        title: e.title,
+      });
+    }
+  }
+  const podcastPubDates = new Map(legacy.podcast.map((ep) => [ep.id, ep.pubDate]));
+  return buildGalleryCalendar(getGalleryEntries(), {
+    podcastPubDates,
+    traceFiles: legacy.traceFiles,
+    placeholderTraceFiles: legacy.placeholderTraceFiles,
+    targets,
+  });
+});
 
 /** Home hero image: the gallery entry nearest today, with its trace SVG url when one was generated. */
 export function homeGalleryImage(now = new Date()) {

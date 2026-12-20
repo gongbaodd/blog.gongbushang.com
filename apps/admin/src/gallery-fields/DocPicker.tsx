@@ -11,10 +11,12 @@ import {
 	DEFAULT_OPTION_LIMIT,
 	DOCS_API_PATH,
 	filterDocOptions,
+	getOptionOccupiedMonthDay,
 	nextActiveIndex,
-	parseDocsResponseItems,
+	parseDocsResponse,
 	resolveDocPickerState,
 	type GalleryDocOption,
+	type OccupiedMonthDaysMap,
 } from "./docs.ts";
 import "./doc-picker.css";
 
@@ -34,8 +36,57 @@ function kindLabel(kind: GalleryDocOption["kind"]): string {
 	return kind === "podcast" ? "Podcast" : "Post";
 }
 
+export interface DocPickerOptionItemProps {
+	id: string;
+	index: number;
+	option: GalleryDocOption;
+	isSelected: boolean;
+	isActive: boolean;
+	occupiedMonthDay?: string;
+	onHover: () => void;
+	onSelect: () => void;
+}
+
+export function DocPickerOptionItem({
+	id,
+	index,
+	option,
+	isSelected,
+	isActive,
+	occupiedMonthDay,
+	onHover,
+	onSelect,
+}: DocPickerOptionItemProps) {
+	return (
+		<li
+			id={id}
+			role="option"
+			aria-selected={isSelected}
+			data-active={isActive ? "true" : undefined}
+			data-option-index={index}
+			className="gb-dp-option"
+			onMouseEnter={onHover}
+			onMouseDown={(event) => event.preventDefault()}
+			onClick={onSelect}
+		>
+			<div className="gb-dp-option-top">
+				<span className={`gb-dp-badge gb-dp-badge--${option.kind}`}>{kindLabel(option.kind)}</span>
+				<span className="gb-dp-option-title">{option.title}</span>
+				{occupiedMonthDay ? (
+					<span className="gb-dp-badge gb-dp-badge--occupied" data-occupied-month-day={occupiedMonthDay}>
+						Occupied {occupiedMonthDay}
+					</span>
+				) : null}
+				{option.date ? <span className="gb-dp-date">{option.date}</span> : null}
+			</div>
+			<span className="gb-dp-doc">{option.doc}</span>
+		</li>
+	);
+}
+
 export function DocPickerWidget({ value, onChange, label, id, required }: DocPickerWidgetProps) {
 	const [items, setItems] = useState<GalleryDocOption[]>([]);
+	const [occupiedMonthDays, setOccupiedMonthDays] = useState<OccupiedMonthDaysMap>({});
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [reloadToken, setReloadToken] = useState(0);
@@ -54,10 +105,17 @@ export function DocPickerWidget({ value, onChange, label, id, required }: DocPic
 		setError(null);
 
 		apiFetch(DOCS_API_PATH, { signal: controller.signal })
-			.then((res) => parseApiResponse<{ items?: unknown }>(res, "Failed to load posts and podcast episodes"))
+			.then((res) =>
+				parseApiResponse<{ items?: unknown; occupiedMonthDays?: unknown }>(
+					res,
+					"Failed to load posts and podcast episodes",
+				),
+			)
 			.then((data) => {
 				if (cancelled) return;
-				setItems(parseDocsResponseItems(data));
+				const parsed = parseDocsResponse(data);
+				setItems(parsed.items);
+				setOccupiedMonthDays(parsed.occupiedMonthDays);
 				setLoading(false);
 			})
 			.catch((err: unknown) => {
@@ -286,28 +344,23 @@ export function DocPickerWidget({ value, onChange, label, id, required }: DocPic
 								{filtered.map((option, index) => {
 									const isSelected = state.matched?.doc === option.doc;
 									const isActive = index === activeIndex;
+									const occupiedMonthDay = getOptionOccupiedMonthDay(
+										option,
+										occupiedMonthDays,
+										state.rawValue,
+									);
 									return (
-										<li
+										<DocPickerOptionItem
 											key={option.doc}
 											id={`${id}-option-${index}`}
-											role="option"
-											aria-selected={isSelected}
-											data-active={isActive ? "true" : undefined}
-											data-option-index={index}
-											className="gb-dp-option"
-											onMouseEnter={() => setActiveIndex(index)}
-											onMouseDown={(event) => event.preventDefault()}
-											onClick={() => selectOption(option)}
-										>
-											<div className="gb-dp-option-top">
-												<span className={`gb-dp-badge gb-dp-badge--${option.kind}`}>
-													{kindLabel(option.kind)}
-												</span>
-												<span className="gb-dp-option-title">{option.title}</span>
-												{option.date ? <span className="gb-dp-date">{option.date}</span> : null}
-											</div>
-											<span className="gb-dp-doc">{option.doc}</span>
-										</li>
+											index={index}
+											option={option}
+											isSelected={isSelected}
+											isActive={isActive}
+											occupiedMonthDay={occupiedMonthDay}
+											onHover={() => setActiveIndex(index)}
+											onSelect={() => selectOption(option)}
+										/>
 									);
 								})}
 								{totalMatches > filtered.length ? (
