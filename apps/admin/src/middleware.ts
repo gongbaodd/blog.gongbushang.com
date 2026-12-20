@@ -28,6 +28,7 @@ import {
 	type DuplicateCleanupStore,
 } from "./duplicate-cleanup.ts";
 import { NOINDEX, withNoindex } from "./robots.ts";
+import { guardGalleryRestore, type GalleryRestoreGuardContext } from "./gallery-fields/restore-guard.ts";
 import { guardPostDraftSlug, type DraftSlugGuardContext } from "./post-fields/draft-slug-guard.ts";
 
 export { SETUP_GATE_COOKIE, issueSetupGateCookie, matches, verifySetupGateCookie };
@@ -94,6 +95,11 @@ export function createAdminMiddleware(options: AdminMiddlewareOptions = {}) {
 		if (!GATED.some((re) => re.test(pathname))) {
 			const slugRejection = await guardPostDraftSlug(context as unknown as DraftSlugGuardContext, pathname);
 			if (slugRejection) return withNoindex(slugRejection);
+			const galleryRestoreRejection = await guardGalleryRestore(
+				context as unknown as GalleryRestoreGuardContext,
+				pathname,
+			);
+			if (galleryRestoreRejection) return withNoindex(galleryRestoreRejection);
 			return withRobots(next);
 		}
 		if (isDev) return withRobots(next);

@@ -8,15 +8,15 @@
  * `gallery` also declare `legacy_id` and exhibit the same copy behavior.
  *
  * `middleware.ts` intercepts successful `POST /_emdash/api/content/:collection/:id/duplicate`
- * responses for those collections, nulls the legacy fields in Postgres (and any draft revision
- * snapshot, defensively) and rewrites the JSON response payload so the editor never holds stale
- * values in form state.
+ * responses for those collections, nulls the legacy fields (and `gallery.doc`, GON-512) in Postgres
+ * (and any draft revision snapshot, defensively) and rewrites the JSON response payload so the editor
+ * never holds stale values in form state.
  */
 
 export const DUPLICATE_CLEAR_FIELDS = {
 	posts: ["legacy_id", "legacy_date"],
 	podcasts: ["legacy_id"],
-	gallery: ["legacy_id"],
+	gallery: ["legacy_id", "doc"],
 } as const;
 
 export type DuplicateCollection = keyof typeof DUPLICATE_CLEAR_FIELDS;

@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
+import { ContentSaveRejectedError } from "emdash";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { createAdminMiddleware } from "../middleware.ts";
 import { fields } from "./admin.tsx";
-import { DocPickerWidget } from "./DocPicker.tsx";
+import { DocPickerOptionItem, DocPickerWidget } from "./DocPicker.tsx";
 import {
 	collectPublishedDocs,
 	DOC_PICKER_WIDGET_ID,
@@ -13,8 +15,11 @@ import {
 	filterDocOptions,
 	formatTallinnYmd,
 	GALLERY_FIELDS_PLUGIN_ID,
+	getOptionOccupiedMonthDay,
 	matchExistingDoc,
 	nextActiveIndex,
+	normalizeGalleryDocForCompare,
+	parseDocsResponse,
 	parseDocsResponseItems,
 	projectPodcastDoc,
 	projectPostDoc,
@@ -23,14 +28,30 @@ import {
 	type DocContentReader,
 	type GalleryDocOption,
 } from "./docs.ts";
-import { createPlugin, galleryFields, handleDocsRoute } from "./plugin.ts";
+import {
+	checkGalleryMonthDayForPublish,
+	checkGalleryMonthDayForSave,
+	createPlugin,
+	galleryFields,
+	handleDocsRoute,
+} from "./plugin.ts";
+import { GALLERY_RESTORE_REJECTED_CODE, guardGalleryRestore } from "./restore-guard.ts";
 
-function makePagedReader(collections: Record<string, DocContentItem[][]>): {
+function makePagedReader(
+	collections: Record<string, DocContentItem[][]>,
+	byId: Record<string, Record<string, DocContentItem>> = {},
+): {
 	reader: DocContentReader;
 	calls: Array<{ collection: string; options: unknown }>;
+	getCalls: Array<{ collection: string; id: string }>;
 } {
 	const calls: Array<{ collection: string; options: unknown }> = [];
+	const getCalls: Array<{ collection: string; id: string }> = [];
 	const reader: DocContentReader = {
+		async get(collection, id) {
+			getCalls.push({ collection, id });
+			return byId[collection]?.[id] ?? null;
+		},
 		async list(collection, options) {
 			calls.push({ collection, options });
 			const pages = collections[collection] ?? [];
@@ -45,7 +66,7 @@ function makePagedReader(collections: Record<string, DocContentItem[][]>): {
 			};
 		},
 	};
-	return { reader, calls };
+	return { reader, calls, getCalls };
 }
 
 describe("gallery-fields docs projection", () => {
@@ -400,10 +421,12 @@ describe("gallery-fields plugin, config, and admin widget wiring", () => {
 
 		const plugin = createPlugin();
 		expect(plugin.id).toBe("gallery-fields");
-		expect(plugin.capabilities).toEqual(["content:read"]);
+		expect(plugin.capabilities).toEqual(["content:read", "content:write", "hooks.content-policy:register"]);
 		expect(plugin.admin.fieldWidgets).toEqual([
 			{ name: "docPicker", label: "Gallery doc picker", fieldTypes: ["string"] },
 		]);
+		expect(Object.keys(plugin.hooks)).toContain("content:beforeSave");
+		expect(Object.keys(plugin.hooks)).toContain("content:beforePublish");
 
 		const docsRoute = plugin.routes.docs;
 		expect(docsRoute).toBeDefined();
@@ -486,5 +509,642 @@ describe("gallery-fields plugin, config, and admin widget wiring", () => {
 		expect(html).toContain('aria-expanded="false"');
 		expect(html).toContain("/2020/08/26/jinghong");
 		expect(html).toContain("Loading posts");
+	});
+});
+
+describe("one-image-per-month-day admin limit (GON-512)", () => {
+	it("rejects creating a gallery entry with an image on an occupied MM-DD across any year", async () => {
+		const { reader, calls } = makePagedReader({
+			gallery: [
+				[
+					{
+						id: "gal-existing",
+						slug: "08-26-jinghong",
+						status: "published",
+						data: {
+							title: "Jinghong 2020",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/jinghong.jpg",
+							doc: "/2020/08/26/jinghong",
+						},
+					},
+				],
+			],
+		});
+
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Later Year Aug 26",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/aug26-2026.jpg",
+						doc: "/2026/08/26/new-post",
+					},
+				},
+				{ content: reader },
+			),
+		).rejects.toBeInstanceOf(ContentSaveRejectedError);
+
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Later Year Aug 26",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/aug26-2026.jpg",
+						doc: "/2026/08/26/new-post",
+					},
+				},
+				{ content: reader },
+			),
+		).rejects.toThrow(/08-26.*Jinghong 2020/i);
+
+		// Post-only gallery scan should not fetch podcasts when neither candidate nor active items use `/podcast/`.
+		expect(calls.some((c) => c.collection === "podcasts")).toBe(false);
+		// Must query without `status` filter so both draft and published active gallery items are checked.
+		expect(calls[0]).toEqual({ collection: "gallery", options: { limit: 100 } });
+	});
+
+	it("detects post-vs-podcast and podcast-vs-post collisions in Europe/Tallinn across pages and drafts", async () => {
+		const { reader } = makePagedReader({
+			gallery: [
+				[
+					{
+						id: "gal-empty",
+						status: "draft",
+						data: {
+							title: "Empty image draft",
+							image_url: "   ",
+							doc: "/2026/10/29/empty-image",
+						},
+					},
+				],
+				[
+					{
+						id: "gal-pod-draft",
+						status: "draft",
+						data: {
+							title: "Helsinki Draft",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/helsinki.jpg",
+							doc: "/podcast/ep-e3rbr0g/",
+						},
+					},
+				],
+			],
+			podcasts: [
+				[
+					{
+						id: "pod-1",
+						slug: "ep-e3rbr0g",
+						status: "published",
+						createdAt: "2026-10-28T10:00:00Z",
+						data: {
+							legacy_id: "ep-e3rbr0g",
+							title: "Helsinki Episode",
+							// 2026-10-28 22:30 UTC is 2026-10-29 00:30 EET in Europe/Tallinn (10-29).
+							pub_date: "2026-10-28T22:30:00.000Z",
+						},
+					},
+				],
+			],
+		});
+
+		// Post on 10-29 collides with draft gallery entry linked to podcast ep-e3rbr0g (Tallinn 10-29).
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Oct 29 Post Photo",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/oct29.jpg",
+						doc: "/2024/10/29/some-post",
+					},
+				},
+				{ content: reader },
+			),
+		).rejects.toThrow(/10-29.*Helsinki Draft/);
+
+		// Podcast on 10-29 also collides.
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Duplicate Podcast Photo",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/pod2.jpg",
+						doc: "/podcast/ep-e3rbr0g",
+					},
+				},
+				{ content: reader },
+			),
+		).rejects.toThrow(/10-29/);
+	});
+
+	it("handles partial PUT updates via ctx.content.get and allows self-updates, empty image_url, or draft empty doc", async () => {
+		const { reader, getCalls } = makePagedReader(
+			{
+				gallery: [
+					[
+						{
+							id: "gal-self",
+							status: "published",
+							data: {
+								title: "Self 08-26",
+								image_url: "https://res.cloudinary.com/demo/image/upload/v1/self.jpg",
+								doc: "/2020/08/26/self-post",
+							},
+						},
+						{
+							id: "gal-other",
+							status: "published",
+							data: {
+								title: "Other 09-14",
+								image_url: "https://res.cloudinary.com/demo/image/upload/v1/other.jpg",
+								doc: "/2021/09/14/other-post",
+							},
+						},
+					],
+				],
+			},
+			{
+				gallery: {
+					"gal-self": {
+						id: "gal-self",
+						status: "published",
+						data: {
+							title: "Self 08-26",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/self.jpg",
+							doc: "/2020/08/26/self-post",
+						},
+					},
+				},
+			},
+		);
+
+		// Partial PUT changing doc onto occupied 09-14 while omitting image_url -> reads image_url from ctx.content.get and rejects!
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: false,
+					id: "gal-self",
+					content: {
+						doc: "/2025/09/14/conflict",
+					},
+				},
+				{ content: reader },
+			),
+		).rejects.toThrow(/09-14.*Other 09-14/);
+		expect(getCalls).toEqual([{ collection: "gallery", id: "gal-self" }]);
+
+		// Partial PUT updating image_url onto own 08-26 while omitting doc -> self-update allowed!
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: false,
+					id: "gal-self",
+					content: {
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/updated.jpg",
+					},
+				},
+				{ content: reader },
+			),
+		).resolves.toBeUndefined();
+
+		// Partial PUT explicitly clearing image_url to null while moving doc onto 09-14 -> allowed!
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: false,
+					id: "gal-self",
+					content: {
+						image_url: null,
+						doc: "/2025/09/14/allowed-without-image",
+					},
+				},
+				{ content: reader },
+			),
+		).resolves.toBeUndefined();
+
+		// New draft with empty/unresolvable doc or empty image_url -> allowed!
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Draft without doc",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/draft.jpg",
+						doc: "",
+					},
+				},
+				{ content: reader },
+			),
+		).resolves.toBeUndefined();
+
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "No image",
+						image_url: "   ",
+						doc: "/2025/09/14/no-image",
+					},
+				},
+				{ content: reader },
+			),
+		).resolves.toBeUndefined();
+
+		// Non-gallery collection is untouched.
+		await expect(
+			checkGalleryMonthDayForSave(
+				{
+					collection: "posts",
+					isNew: true,
+					content: { title: "Post", image_url: "x", doc: "/2025/09/14/no-image" },
+				},
+				{ content: reader },
+			),
+		).resolves.toBeUndefined();
+	});
+
+	it("rejects colliding gallery publish via content:beforePublish with valid EmDash policy reason", async () => {
+		const { reader } = makePagedReader({
+			gallery: [
+				[
+					{
+						id: "gal-existing",
+						status: "published",
+						data: {
+							title: "Existing\nControl\u0007Char",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/existing.jpg",
+							doc: "/2020/02/29/leap-day",
+						},
+					},
+				],
+			],
+		});
+
+		const plugin = createPlugin();
+		const beforePublishHook = plugin.hooks["content:beforePublish"];
+		const beforePublish =
+			typeof beforePublishHook === "function" ? beforePublishHook : beforePublishHook!.handler;
+		const decision = await beforePublish(
+			{
+				collection: "gallery",
+				content: {
+					id: "gal-new",
+					data: {
+						title: `${"A".repeat(480)}\n\t`,
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/leap.jpg",
+						doc: "/2024/02/29/another-leap",
+					},
+				},
+				origin: { source: "admin", userId: "u1" },
+			} as never,
+			{ content: reader } as never,
+		);
+
+		const beforeSaveHook = plugin.hooks["content:beforeSave"];
+		const beforeSave = typeof beforeSaveHook === "function" ? beforeSaveHook : beforeSaveHook!.handler;
+		await expect(
+			beforeSave(
+				{
+					collection: "gallery",
+					isNew: true,
+					content: {
+						title: "Leap Save",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/leap.jpg",
+						doc: "/2024/02/29/another-leap",
+					},
+				} as never,
+				{ content: reader } as never,
+			),
+		).rejects.toBeInstanceOf(ContentSaveRejectedError);
+
+		expect(decision).toMatchObject({ cancel: true });
+		if (decision && "reason" in decision) {
+			expect(Array.from(decision.reason).length).toBeLessThanOrEqual(500);
+			const hasControlChar = Array.from(decision.reason).some((ch) => {
+				const code = ch.codePointAt(0)!;
+				return code < 0x20 || code === 0x7f;
+			});
+			expect(hasControlChar).toBe(false);
+			expect(decision.reason).toContain("02-29");
+		}
+
+		// Self-publish is allowed.
+		const selfDecision = await checkGalleryMonthDayForPublish(
+			{
+				collection: "gallery",
+				content: {
+					id: "gal-existing",
+					data: {
+						title: "Existing",
+						image_url: "https://res.cloudinary.com/demo/image/upload/v1/existing.jpg",
+						doc: "/2020/02/29/leap-day",
+					},
+				},
+			},
+			{ content: reader },
+		);
+		expect(selfDecision).toBeUndefined();
+	});
+
+	it("returns occupiedMonthDays from handleDocsRoute and renders non-blocking Occupied MM-DD badges in DocPicker", async () => {
+		const { reader } = makePagedReader({
+			posts: [
+				[
+					{
+						id: "p1",
+						slug: "aug-26-a",
+						status: "published",
+						publishedAt: "2020-08-26T12:00:00Z",
+						data: { title: "Aug 26 Post A" },
+					},
+					{
+						id: "p2",
+						slug: "aug-26-b",
+						status: "published",
+						publishedAt: "2024-08-26T12:00:00Z",
+						data: { title: "Aug 26 Post B" },
+					},
+					{
+						id: "p3",
+						slug: "sep-01",
+						status: "published",
+						publishedAt: "2024-09-01T12:00:00Z",
+						data: { title: "Sep 01 Free" },
+					},
+				],
+			],
+			podcasts: [
+				[
+					{
+						id: "pod1",
+						slug: "ep-1",
+						status: "published",
+						createdAt: "2026-10-29T12:00:00Z",
+						data: { legacy_id: "ep 1", title: "Oct 29 Podcast", pub_date: "2026-10-29T12:00:00Z" },
+					},
+				],
+			],
+			gallery: [
+				[
+					{
+						id: "g1",
+						status: "published",
+						data: {
+							title: "Occupied Aug 26",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/a.jpg",
+							doc: "/2020/08/26/aug-26-a/",
+						},
+					},
+					{
+						id: "g2",
+						status: "draft",
+						data: {
+							title: "Occupied Oct 29",
+							image_url: "https://res.cloudinary.com/demo/image/upload/v1/b.jpg",
+							doc: "/podcast/ep%201/",
+						},
+					},
+					{
+						id: "g3",
+						status: "draft",
+						data: {
+							title: "Empty image Sep 01",
+							image_url: "",
+							doc: "/2024/09/01/sep-01",
+						},
+					},
+				],
+			],
+		});
+
+		const payload = await handleDocsRoute({ content: reader });
+		expect(payload.occupiedMonthDays).toEqual({
+			"08-26": { doc: "/2020/08/26/aug-26-a/", title: "Occupied Aug 26", count: 1 },
+			"10-29": { doc: "/podcast/ep%201/", title: "Occupied Oct 29", count: 1 },
+		});
+
+		const parsed = parseDocsResponse(payload);
+		expect(parsed.occupiedMonthDays).toEqual(payload.occupiedMonthDays);
+
+		// Normalized comparison across trailing slash and encoded podcast id.
+		expect(normalizeGalleryDocForCompare("/2020/08/26/aug-26-a/")).toBe("/2020/08/26/aug-26-a");
+		expect(normalizeGalleryDocForCompare("/podcast/ep%201/")).toBe("/podcast/ep 1");
+
+		const augA = parsed.items.find((i) => i.doc === "/2020/08/26/aug-26-a")!;
+		const augB = parsed.items.find((i) => i.doc === "/2024/08/26/aug-26-b")!;
+		const sepFree = parsed.items.find((i) => i.doc === "/2024/09/01/sep-01")!;
+		const octPod = parsed.items.find((i) => i.doc === "/podcast/ep%201")!;
+
+		// Editing an entry with no value -> occupied badges appear for 08-26 and 10-29, not 09-01.
+		expect(getOptionOccupiedMonthDay(augA, parsed.occupiedMonthDays, "")).toBe("08-26");
+		expect(getOptionOccupiedMonthDay(octPod, parsed.occupiedMonthDays, "")).toBe("10-29");
+		expect(getOptionOccupiedMonthDay(sepFree, parsed.occupiedMonthDays, "")).toBeUndefined();
+
+		// Editing the sole entry on 08-26 -> own slot (08-26) is not flagged, other occupied slots (10-29) are flagged.
+		expect(getOptionOccupiedMonthDay(augA, parsed.occupiedMonthDays, "/2020/08/26/aug-26-a")).toBeUndefined();
+		expect(getOptionOccupiedMonthDay(augB, parsed.occupiedMonthDays, "/2020/08/26/aug-26-a")).toBeUndefined();
+		expect(getOptionOccupiedMonthDay(octPod, parsed.occupiedMonthDays, "/2020/08/26/aug-26-a")).toBe("10-29");
+		// Editing an entry on another day (09-01) -> 08-26 options are flagged as occupied.
+		expect(getOptionOccupiedMonthDay(augB, parsed.occupiedMonthDays, "/2024/09/01/sep-01")).toBe("08-26");
+
+		// Editing the sole entry on /podcast/ep 1 (decoded variant) -> own doc not flagged.
+		expect(getOptionOccupiedMonthDay(octPod, parsed.occupiedMonthDays, "/podcast/ep 1")).toBeUndefined();
+
+		// If count > 1 (pre-existing legacy collision), even own doc displays the occupied badge.
+		const multiOccupied = {
+			...parsed.occupiedMonthDays,
+			"08-26": { ...parsed.occupiedMonthDays["08-26"]!, count: 2 },
+		};
+		expect(getOptionOccupiedMonthDay(augA, multiOccupied, "/2020/08/26/aug-26-a")).toBe("08-26");
+
+		// Rendered option markup includes the non-blocking "Occupied MM-DD" badge.
+		const optionHtml = renderToStaticMarkup(
+			createElement(DocPickerOptionItem, {
+				id: "opt-0",
+				index: 0,
+				option: augB,
+				isSelected: false,
+				isActive: false,
+				occupiedMonthDay: getOptionOccupiedMonthDay(augB, parsed.occupiedMonthDays, ""),
+				onHover: () => {},
+				onSelect: () => {},
+			}),
+		);
+		expect(optionHtml).toContain("Occupied 08-26");
+		expect(optionHtml).toContain("gb-dp-badge--occupied");
+	});
+
+	it("guards POST /_emdash/api/content/gallery/:id/restore against MM-DD collisions via middleware", async () => {
+		const trashedItem = {
+			id: "gal-trashed",
+			deletedAt: "2026-12-01T00:00:00Z",
+			data: {
+				title: "Trashed Aug 26",
+				image_url: "https://res.cloudinary.com/demo/image/upload/v1/trashed.jpg",
+				doc: "/2020/08/26/trashed-post",
+			},
+		};
+		const activeItems: DocContentItem[] = [
+			{
+				id: "gal-active",
+				status: "published",
+				data: {
+					title: "Active Aug 26",
+					image_url: "https://res.cloudinary.com/demo/image/upload/v1/active.jpg",
+					doc: "/2026/08/26/active-post",
+				},
+			},
+		];
+
+		const mw = createAdminMiddleware({ getEnv: () => ({}), isDev: false });
+
+		// Unauthenticated request passes through to EmDash (401/403).
+		const unauthNext = vi.fn(async () => new Response("Unauthorized", { status: 401 }));
+		const unauthRes = (await mw(
+			{
+				url: new URL("http://localhost:4322/_emdash/api/content/gallery/gal-trashed/restore"),
+				request: new Request("http://localhost:4322/_emdash/api/content/gallery/gal-trashed/restore", { method: "POST" }),
+				locals: {},
+				cookies: { get: () => undefined, set: () => {} },
+				redirect: (loc: string, status = 302) => new Response(null, { status, headers: { Location: loc } }),
+			} as never,
+			unauthNext,
+		))!;
+		expect(unauthRes.status).toBe(401);
+		expect(unauthNext).toHaveBeenCalledTimes(1);
+
+		// Authenticated restore with MM-DD collision -> 422 SAVE_REJECTED before calling next().
+		const nextOnConflict = vi.fn(async () => Response.json({ success: true }));
+		const conflictRes = (await mw(
+			{
+				url: new URL("http://localhost:4322/_emdash/api/content/gallery/gal-trashed/restore"),
+				request: new Request("http://localhost:4322/_emdash/api/content/gallery/gal-trashed/restore", { method: "POST" }),
+				locals: {
+					user: { id: "u1" },
+					emdash: {
+						handleContentGetIncludingTrashed: async () => ({ success: true, data: { item: trashedItem } }),
+						handleContentList: async (collection: string) =>
+							collection === "gallery"
+								? { success: true, data: { items: activeItems, nextCursor: undefined } }
+								: { success: true, data: { items: [], nextCursor: undefined } },
+					},
+				},
+				cookies: { get: () => undefined, set: () => {} },
+				redirect: (loc: string, status = 302) => new Response(null, { status, headers: { Location: loc } }),
+			} as never,
+			nextOnConflict,
+		))!;
+		expect(conflictRes.status).toBe(422);
+		expect(conflictRes.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+		expect(nextOnConflict).not.toHaveBeenCalled();
+		const conflictJson = await conflictRes.json();
+		expect(conflictJson).toMatchObject({
+			success: false,
+			error: {
+				code: GALLERY_RESTORE_REJECTED_CODE,
+			},
+		});
+		expect(conflictJson.error.message).toContain("08-26");
+		expect(conflictJson.error.message).toContain("Active Aug 26");
+
+		// Missing trashed row (!existing.success) passes through for EmDash 404.
+		const missingResult = await guardGalleryRestore(
+			{
+				url: new URL("http://localhost:4322/_emdash/api/content/gallery/missing%20id/restore"),
+				request: new Request("http://localhost:4322/_emdash/api/content/gallery/missing%20id/restore", { method: "POST" }),
+				locals: {
+					user: { id: "u1" },
+					emdash: {
+						handleContentGetIncludingTrashed: async (_col, id) => {
+							expect(id).toBe("missing id");
+							return { success: false, error: { code: "NOT_FOUND" } };
+						},
+						handleContentList: async () => ({ success: true, data: { items: [] } }),
+					},
+				},
+			},
+			"/_emdash/api/content/gallery/missing id/restore",
+		);
+		expect(missingResult).toBeNull();
+
+		// Trashed row with empty image_url passes through cleanly.
+		const noImageResult = await guardGalleryRestore(
+			{
+				url: new URL("http://localhost:4322/_emdash/api/content/gallery/gal-empty/restore"),
+				request: new Request("http://localhost:4322/_emdash/api/content/gallery/gal-empty/restore", { method: "POST" }),
+				locals: {
+					user: { id: "u1" },
+					emdash: {
+						handleContentGetIncludingTrashed: async () => ({
+							success: true,
+							data: {
+								item: {
+									id: "gal-empty",
+									deletedAt: "2026-12-01T00:00:00Z",
+									data: { title: "No Img", image_url: "", doc: "/2020/08/26/x" },
+								},
+							},
+						}),
+						handleContentList: async () => ({ success: true, data: { items: activeItems } }),
+					},
+				},
+			},
+			"/_emdash/api/content/gallery/gal-empty/restore",
+		);
+		expect(noImageResult).toBeNull();
+
+		// Paginates via nextCursor and allows restore when no active entry occupies the MM-DD.
+		const listCalls: Array<{ collection: string; cursor?: string }> = [];
+		const nonConflictingResult = await guardGalleryRestore(
+			{
+				url: new URL("http://localhost:4322/_emdash/api/content/gallery/gal-sep/restore"),
+				request: new Request("http://localhost:4322/_emdash/api/content/gallery/gal-sep/restore", { method: "POST" }),
+				locals: {
+					user: { id: "u1" },
+					emdash: {
+						handleContentGetIncludingTrashed: async () => ({
+							success: true,
+							data: {
+								item: {
+									id: "gal-sep",
+									deletedAt: "2026-12-01T00:00:00Z",
+									data: {
+										title: "Sep 02",
+										image_url: "https://res.cloudinary.com/demo/image/upload/v1/sep02.jpg",
+										doc: "/2020/09/02/sep-02",
+									},
+								},
+							},
+						}),
+						handleContentList: async (collection, params) => {
+							listCalls.push({ collection, cursor: params.cursor });
+							if (collection === "gallery" && !params.cursor) {
+								return { success: true, data: { items: activeItems, nextCursor: "page-2" } };
+							}
+							return { success: true, data: { items: [] } };
+						},
+					},
+				},
+			},
+			"/_emdash/api/content/gallery/gal-sep/restore",
+		);
+		expect(nonConflictingResult).toBeNull();
+		expect(listCalls).toEqual([
+			{ collection: "gallery", cursor: undefined },
+			{ collection: "gallery", cursor: "page-2" },
+		]);
 	});
 });

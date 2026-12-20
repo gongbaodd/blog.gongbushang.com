@@ -13,7 +13,15 @@
  * - Dates: `YYYY-MM-DD` in `Europe/Tallinn` (`POST_URL_TZ` via `postUrlDate`).
  */
 import type { ContentListOptions } from "emdash";
-import { postUrlDate, resolvePostId } from "../../../web/src/lib/post-id.ts";
+import {
+	formatTallinnYmd as webFormatTallinnYmd,
+	isValidCalendarYmd,
+	normalizeGalleryTimestamp,
+	parseGalleryDoc,
+	resolveGalleryDocDateInfo,
+	type GalleryDocDateInfo,
+} from "../../../web/src/lib/gallery-doc.ts";
+import { resolvePostId } from "../../../web/src/lib/post-id.ts";
 
 export const GALLERY_FIELDS_PLUGIN_ID = "gallery-fields";
 export const DOC_PICKER_WIDGET_NAME = "docPicker";
@@ -47,7 +55,21 @@ export interface DocContentItem {
 	data?: Record<string, unknown>;
 }
 
+export interface OccupiedMonthDayEntry {
+	doc: string;
+	title: string;
+	count: number;
+}
+
+export type OccupiedMonthDaysMap = Record<string, OccupiedMonthDayEntry>;
+
+export interface DocsRoutePayload {
+	items: GalleryDocOption[];
+	occupiedMonthDays?: OccupiedMonthDaysMap;
+}
+
 export interface DocContentReader {
+	get?(collection: string, id: string): Promise<DocContentItem | null>;
 	list(
 		collection: string,
 		options?: ContentListOptions,
@@ -72,42 +94,75 @@ export interface DocPickerState {
 }
 
 const YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const SQL_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/;
+const MONTH_DAY_RE = /^\d{2}-\d{2}$/;
 const LIST_PAGE_LIMIT = 100;
+export const MAX_CONTENT_POLICY_REASON_LENGTH = 500;
+const MAX_LABEL_LENGTH = 80;
+const MAX_CONFLICT_TITLE_LENGTH = 60;
+const MAX_CONFLICT_ID_LENGTH = 40;
 
 export function isValidYmd(value: unknown): value is string {
 	if (typeof value !== "string") return false;
 	const match = YMD_RE.exec(value);
 	if (!match) return false;
-	const month = Number(match[2]);
-	const day = Number(match[3]);
-	return month >= 1 && month <= 12 && day >= 1 && day <= 31;
-}
-
-function normalizeDateInput(value: Date | string | null | undefined): Date | string | undefined {
-	if (value instanceof Date) return value;
-	if (typeof value !== "string") return undefined;
-	const trimmed = value.trim();
-	if (!trimmed) return undefined;
-	if (SQL_TIMESTAMP_RE.test(trimmed)) return `${trimmed.replace(" ", "T")}Z`;
-	return trimmed;
+	return isValidCalendarYmd(Number(match[1]), Number(match[2]), Number(match[3]));
 }
 
 /** Format an instant (Date, ISO, RFC 2822, or SQL UTC timestamp) as `YYYY-MM-DD` in `Europe/Tallinn`. */
 export function formatTallinnYmd(value: Date | string | null | undefined): string {
-	const normalized = normalizeDateInput(value);
-	if (!normalized) return "";
-	if (typeof normalized === "string" && isValidYmd(normalized)) return normalized;
-	const ymdSlash = postUrlDate(normalized);
-	return ymdSlash ? ymdSlash.replaceAll("/", "-") : "";
+	return webFormatTallinnYmd(value) ?? "";
+}
+
+/** Read a field from `record.data` (when present) or top-level `record`. */
+export function extractGalleryField(record: Record<string, unknown>, key: string): unknown {
+	const data = record.data;
+	if (data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, key)) {
+		return (data as Record<string, unknown>)[key];
+	}
+	return record[key];
+}
+
+/** True when `key` is explicitly defined on `record.data` or top-level `record` (even if null/empty). */
+export function hasGalleryField(record: Record<string, unknown>, key: string): boolean {
+	const data = record.data;
+	if (data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, key)) {
+		return true;
+	}
+	return Object.hasOwn(record, key);
+}
+
+/** True when `image_url` is a non-empty, non-whitespace string. */
+export function hasGalleryImage(value: unknown): boolean {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+/**
+ * Normalize a `gallery.doc` path for occupancy/self-comparison across optional trailing slashes
+ * and percent-encoded `/podcast/<id>` variants.
+ */
+export function normalizeGalleryDocForCompare(doc: unknown): string | undefined {
+	const parsed = parseGalleryDoc(doc);
+	if (parsed) {
+		return parsed.kind === "podcast"
+			? `/podcast/${parsed.id}`
+			: `/${parsed.year}/${parsed.month}/${parsed.day}/${parsed.slug}`;
+	}
+	if (typeof doc === "string") {
+		const trimmed = doc.trim();
+		const podcastId = normalizePodcastIdFromDoc(trimmed);
+		if (podcastId && !podcastId.includes("/")) {
+			return `/podcast/${podcastId}`;
+		}
+	}
+	return undefined;
+}
+
+export function isPodcastGalleryDoc(doc: unknown): boolean {
+	return parseGalleryDoc(doc)?.kind === "podcast";
 }
 
 function getContentField(item: DocContentItem, key: string): unknown {
-	const data = item.data;
-	if (data && typeof data === "object" && !Array.isArray(data) && Object.hasOwn(data, key)) {
-		return data[key];
-	}
-	return (item as unknown as Record<string, unknown>)[key];
+	return extractGalleryField(item as unknown as Record<string, unknown>, key);
 }
 
 function readNonEmptyString(value: unknown): string {
@@ -131,7 +186,7 @@ export function projectPostDoc(item: DocContentItem): GalleryDocOption | undefin
 
 	const legacyId = readNonEmptyString(getContentField(item, "legacy_id")) || null;
 	const entrySlug = readNonEmptyString(item.slug) || readNonEmptyString(getContentField(item, "slug"));
-	const publishedAt = normalizeDateInput(readDateField(item, "publishedAt", "published_at"));
+	const publishedAt = normalizeGalleryTimestamp(readDateField(item, "publishedAt", "published_at"));
 
 	let postId: string | undefined;
 	try {
@@ -384,4 +439,346 @@ export function parseDocsResponseItems(payload: unknown): GalleryDocOption[] {
 		});
 	}
 	return out;
+}
+
+/** Parse and sanitize `occupiedMonthDays` from `GET /_emdash/api/plugins/gallery-fields/docs`. */
+export function parseDocsResponseOccupied(payload: unknown): OccupiedMonthDaysMap {
+	if (!payload || typeof payload !== "object") return {};
+	const rawMap = (payload as { occupiedMonthDays?: unknown }).occupiedMonthDays;
+	if (!rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) return {};
+	const out: OccupiedMonthDaysMap = {};
+	for (const [monthDay, rawEntry] of Object.entries(rawMap as Record<string, unknown>)) {
+		if (!MONTH_DAY_RE.test(monthDay) || !rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) {
+			continue;
+		}
+		const rec = rawEntry as Record<string, unknown>;
+		if (typeof rec.doc !== "string" || rec.doc.trim().length === 0) continue;
+		const count = typeof rec.count === "number" && Number.isFinite(rec.count) && rec.count >= 1 ? Math.floor(rec.count) : 1;
+		out[monthDay] = {
+			doc: rec.doc,
+			title: typeof rec.title === "string" ? rec.title : rec.doc,
+			count,
+		};
+	}
+	return out;
+}
+
+export function parseDocsResponse(payload: unknown): {
+	items: GalleryDocOption[];
+	occupiedMonthDays: OccupiedMonthDaysMap;
+} {
+	return {
+		items: parseDocsResponseItems(payload),
+		occupiedMonthDays: parseDocsResponseOccupied(payload),
+	};
+}
+
+/** Build an episode-ID -> timestamp map (`pub_date ?? created_at`) for podcast `MM-DD` resolution. */
+export function buildPodcastPubDateMap(items: readonly DocContentItem[]): Map<string, Date | string> {
+	const map = new Map<string, Date | string>();
+	for (const item of items) {
+		const legacyId = readNonEmptyString(getContentField(item, "legacy_id"));
+		const entrySlug = readNonEmptyString(item.slug);
+		const dataSlug = readNonEmptyString(getContentField(item, "slug"));
+		const entryId = readNonEmptyString(item.id);
+		const id = legacyId || entrySlug || dataSlug || entryId;
+		if (!id || map.has(id)) continue;
+
+		const rawPubDate = getContentField(item, "pub_date");
+		const pubDate = rawPubDate instanceof Date || typeof rawPubDate === "string" ? rawPubDate : null;
+		const createdAt = readDateField(item, "createdAt", "created_at");
+		if (pubDate && formatTallinnYmd(pubDate)) {
+			map.set(id, pubDate);
+		} else if (createdAt && formatTallinnYmd(createdAt)) {
+			map.set(id, createdAt);
+		}
+	}
+	return map;
+}
+
+/** Resolve the `Europe/Tallinn` date & `MM-DD` slot for a gallery record (if `doc` resolves cleanly). */
+export function resolveGalleryItemMonthDay(
+	item: Record<string, unknown>,
+	resolvePodcastPubDate: (episodeId: string) => Date | string | null | undefined,
+): GalleryDocDateInfo | undefined {
+	const doc = extractGalleryField(item, "doc");
+	return resolveGalleryDocDateInfo(doc, resolvePodcastPubDate);
+}
+
+/** Collect `MM-DD` -> `{ doc, title, count }` for all active gallery entries carrying a non-empty `image_url`. */
+export function collectOccupiedMonthDays(
+	galleryItems: readonly DocContentItem[],
+	resolvePodcastPubDate: (episodeId: string) => Date | string | null | undefined,
+): OccupiedMonthDaysMap {
+	const occupied: OccupiedMonthDaysMap = {};
+	for (const item of galleryItems) {
+		const record = item as unknown as Record<string, unknown>;
+		if (!hasGalleryImage(extractGalleryField(record, "image_url"))) continue;
+		const info = resolveGalleryItemMonthDay(record, resolvePodcastPubDate);
+		if (!info) continue;
+		const rawDoc = readNonEmptyString(extractGalleryField(record, "doc"));
+		const doc = rawDoc || normalizeGalleryDocForCompare(info.parsed.kind === "podcast" ? `/podcast/${info.parsed.id}` : `/${info.parsed.year}/${info.parsed.month}/${info.parsed.day}/${info.parsed.slug}`) || "";
+		const title =
+			readNonEmptyString(extractGalleryField(record, "title")) ||
+			readNonEmptyString(item.slug) ||
+			readNonEmptyString(item.id) ||
+			doc;
+		const existing = occupied[info.monthDay];
+		if (existing) {
+			existing.count += 1;
+		} else {
+			occupied[info.monthDay] = { doc, title, count: 1 };
+		}
+	}
+	return occupied;
+}
+
+/** Extract `MM-DD` for a `GalleryDocOption` using its Tallinn `date` or post `doc` path. */
+export function getOptionMonthDay(option: GalleryDocOption): string | undefined {
+	if (isValidYmd(option.date)) {
+		return option.date.slice(5, 10);
+	}
+	const parsed = parseGalleryDoc(option.doc);
+	if (parsed?.kind === "post") {
+		const year = Number(parsed.year);
+		const month = Number(parsed.month);
+		const day = Number(parsed.day);
+		if (isValidCalendarYmd(year, month, day)) {
+			return `${parsed.month}-${parsed.day}`;
+		}
+	}
+	return undefined;
+}
+
+/**
+ * Return the `MM-DD` badge string when an option's `MM-DD` is occupied by another gallery entry
+ * (or multiple entries), normalizing trailing slashes and URI-decoded `/podcast/<id>` variants.
+ */
+export function getOptionOccupiedMonthDay(
+	option: GalleryDocOption,
+	occupiedMonthDays: OccupiedMonthDaysMap,
+	rawValue: string,
+): string | undefined {
+	const monthDay = getOptionMonthDay(option);
+	if (!monthDay) return undefined;
+	const occupied = occupiedMonthDays[monthDay];
+	if (!occupied) return undefined;
+	if (occupied.count > 1) return monthDay;
+	const normalizedOccupied = normalizeGalleryDocForCompare(occupied.doc);
+	const normalizedCurrent = normalizeGalleryDocForCompare(rawValue);
+	if (!normalizedOccupied || normalizedOccupied !== normalizedCurrent) {
+		return monthDay;
+	}
+	return undefined;
+}
+
+/** Paginate every non-trashed item (draft + published) in `collection` via `DocContentReader.list`. */
+export async function listAllCollectionItems(
+	content: DocContentReader,
+	collection: "gallery" | "podcasts",
+): Promise<DocContentItem[]> {
+	const items: DocContentItem[] = [];
+	const seenCursors = new Set<string>();
+	let cursor: string | undefined;
+
+	while (true) {
+		const page = await content.list(collection, {
+			limit: LIST_PAGE_LIMIT,
+			...(cursor ? { cursor } : {}),
+		});
+		if (Array.isArray(page.items)) {
+			items.push(...page.items);
+		}
+		if (!page.hasMore || !page.cursor || seenCursors.has(page.cursor)) {
+			break;
+		}
+		seenCursors.add(page.cursor);
+		cursor = page.cursor;
+	}
+
+	return items;
+}
+
+export interface GalleryMonthDayCollision {
+	monthDay: string;
+	conflict: DocContentItem;
+}
+
+export interface FindGalleryCollisionParams {
+	candidate: Record<string, unknown>;
+	selfId?: string;
+	getExisting?: (id: string) => Promise<DocContentItem | null | undefined>;
+	listAll: (collection: "gallery" | "podcasts") => Promise<DocContentItem[]>;
+}
+
+/**
+ * Check whether saving/publishing/restoring `candidate` would place a second active gallery image
+ * on the same `MM-DD` month-day across any year.
+ */
+export async function findGalleryMonthDayCollision({
+	candidate,
+	selfId,
+	getExisting,
+	listAll,
+}: FindGalleryCollisionParams): Promise<GalleryMonthDayCollision | undefined> {
+	const hasImageField = hasGalleryField(candidate, "image_url");
+	const hasDocField = hasGalleryField(candidate, "doc");
+
+	// Fast-path exits when the incoming payload itself explicitly clears/lacks image_url or doc.
+	if (hasImageField && !hasGalleryImage(extractGalleryField(candidate, "image_url"))) {
+		return undefined;
+	}
+	if (hasDocField) {
+		const incomingDoc = extractGalleryField(candidate, "doc");
+		const parsedIncoming = parseGalleryDoc(incomingDoc);
+		if (!parsedIncoming) return undefined;
+		if (parsedIncoming.kind === "post" && !resolveGalleryDocDateInfo(incomingDoc, () => undefined)) {
+			return undefined;
+		}
+	}
+
+	let existingRecord: Record<string, unknown> | undefined;
+	if ((!hasImageField || !hasDocField) && selfId && getExisting) {
+		const existing = await getExisting(selfId);
+		if (existing && typeof existing === "object") {
+			existingRecord = existing as unknown as Record<string, unknown>;
+		}
+	}
+
+	const effectiveImageUrl = hasImageField
+		? extractGalleryField(candidate, "image_url")
+		: existingRecord
+			? extractGalleryField(existingRecord, "image_url")
+			: undefined;
+	if (!hasGalleryImage(effectiveImageUrl)) {
+		return undefined;
+	}
+
+	const effectiveDoc = hasDocField
+		? extractGalleryField(candidate, "doc")
+		: existingRecord
+			? extractGalleryField(existingRecord, "doc")
+			: undefined;
+	const parsedCandidate = parseGalleryDoc(effectiveDoc);
+	if (!parsedCandidate) {
+		return undefined;
+	}
+
+	if (parsedCandidate.kind === "post" && !resolveGalleryDocDateInfo(effectiveDoc, () => undefined)) {
+		return undefined;
+	}
+
+	if (parsedCandidate.kind === "podcast") {
+		const [galleryItems, podcastItems] = await Promise.all([listAll("gallery"), listAll("podcasts")]);
+		const podcastPubDates = buildPodcastPubDateMap(podcastItems);
+		const candidateInfo = resolveGalleryDocDateInfo(effectiveDoc, (id) => podcastPubDates.get(id));
+		if (!candidateInfo) return undefined;
+
+		for (const item of galleryItems) {
+			if (selfId && item.id === selfId) continue;
+			const record = item as unknown as Record<string, unknown>;
+			if (!hasGalleryImage(extractGalleryField(record, "image_url"))) continue;
+			const itemInfo = resolveGalleryItemMonthDay(record, (id) => podcastPubDates.get(id));
+			if (itemInfo && itemInfo.monthDay === candidateInfo.monthDay) {
+				return { monthDay: candidateInfo.monthDay, conflict: item };
+			}
+		}
+		return undefined;
+	}
+
+	// Post `doc`: fetch `gallery` first, and only fetch `podcasts` if an active gallery item has a `/podcast/` doc.
+	const candidateInfo = resolveGalleryDocDateInfo(effectiveDoc, () => undefined);
+	if (!candidateInfo) return undefined;
+
+	const galleryItems = await listAll("gallery");
+	const podcastBackedItems: DocContentItem[] = [];
+
+	for (const item of galleryItems) {
+		if (selfId && item.id === selfId) continue;
+		const record = item as unknown as Record<string, unknown>;
+		if (!hasGalleryImage(extractGalleryField(record, "image_url"))) continue;
+		const itemDoc = extractGalleryField(record, "doc");
+		if (isPodcastGalleryDoc(itemDoc)) {
+			podcastBackedItems.push(item);
+			continue;
+		}
+		const itemInfo = resolveGalleryDocDateInfo(itemDoc, () => undefined);
+		if (itemInfo && itemInfo.monthDay === candidateInfo.monthDay) {
+			return { monthDay: candidateInfo.monthDay, conflict: item };
+		}
+	}
+
+	if (podcastBackedItems.length === 0) {
+		return undefined;
+	}
+
+	const podcastItems = await listAll("podcasts");
+	const podcastPubDates = buildPodcastPubDateMap(podcastItems);
+	for (const item of podcastBackedItems) {
+		const record = item as unknown as Record<string, unknown>;
+		const itemInfo = resolveGalleryItemMonthDay(record, (id) => podcastPubDates.get(id));
+		if (itemInfo && itemInfo.monthDay === candidateInfo.monthDay) {
+			return { monthDay: candidateInfo.monthDay, conflict: item };
+		}
+	}
+
+	return undefined;
+}
+
+function cleanControlChars(value: string): string {
+	let out = "";
+	for (const ch of value) {
+		const code = ch.codePointAt(0)!;
+		out += code < 0x20 || code === 0x7f ? " " : ch;
+	}
+	return out;
+}
+
+function truncateCodePoints(value: string, maxCodePoints: number): string {
+	const chars = Array.from(value);
+	if (chars.length <= maxCodePoints) return value;
+	return `${chars.slice(0, maxCodePoints - 1).join("")}…`;
+}
+
+function formatSelfGalleryLabel(candidate: Record<string, unknown>, selfId?: string): string {
+	const rawTitle = extractGalleryField(candidate, "title");
+	const title = typeof rawTitle === "string" ? cleanControlChars(rawTitle).replace(/\s+/g, " ").trim() : "";
+	if (title) return `Gallery image ${JSON.stringify(truncateCodePoints(title, MAX_LABEL_LENGTH))}`;
+
+	const rawId = selfId ?? candidate.id;
+	const id = typeof rawId === "string" ? cleanControlChars(rawId).replace(/\s+/g, " ").trim() : "";
+	if (id) return `Gallery image (id ${JSON.stringify(truncateCodePoints(id, MAX_LABEL_LENGTH))})`;
+
+	return "This gallery image";
+}
+
+function formatConflictGalleryLabel(conflict: DocContentItem): string {
+	const record = conflict as unknown as Record<string, unknown>;
+	const rawTitle = extractGalleryField(record, "title");
+	const title = typeof rawTitle === "string" ? cleanControlChars(rawTitle).replace(/\s+/g, " ").trim() : "";
+	const rawId = typeof conflict.id === "string" ? cleanControlChars(conflict.id).replace(/\s+/g, " ").trim() : "";
+	if (title && rawId) {
+		return `${JSON.stringify(truncateCodePoints(title, MAX_CONFLICT_TITLE_LENGTH))} (id ${JSON.stringify(truncateCodePoints(rawId, MAX_CONFLICT_ID_LENGTH))})`;
+	}
+	if (title) return JSON.stringify(truncateCodePoints(title, MAX_CONFLICT_TITLE_LENGTH));
+	if (rawId) return `(id ${JSON.stringify(truncateCodePoints(rawId, MAX_CONFLICT_ID_LENGTH))})`;
+	return "another gallery entry";
+}
+
+/**
+ * Format an EmDash-safe (`<= 500` code points, no control chars) rejection reason explaining an `MM-DD` collision.
+ */
+export function formatGalleryCollisionMessage(params: {
+	action: "saved" | "published" | "restored";
+	monthDay: string;
+	candidate: Record<string, unknown>;
+	selfId?: string;
+	conflict: DocContentItem;
+}): string {
+	const selfLabel = formatSelfGalleryLabel(params.candidate, params.selfId);
+	const conflictLabel = formatConflictGalleryLabel(params.conflict);
+	return truncateCodePoints(
+		`${selfLabel} cannot be ${params.action} for month-day ${params.monthDay} because gallery entry ${conflictLabel} already has an image for ${params.monthDay}. Clear or remove the existing image or choose a different Doc path.`,
+		MAX_CONTENT_POLICY_REASON_LENGTH,
+	);
 }

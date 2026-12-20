@@ -282,6 +282,7 @@ describe("analytics", () => {
     const { siteSection } = await load();
     expect(siteSection("/")).toBe("home");
     expect(siteSection("/lab")).toBe("lab");
+    expect(siteSection("/gallery")).toBe("gallery");
     expect(siteSection("/tags")).toBe("tag");
     expect(siteSection("/tag/foo")).toBe("tag");
     expect(siteSection("/cv")).toBe("resume");

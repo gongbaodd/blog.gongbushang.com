@@ -96,6 +96,9 @@ export default function MantineFooter({
                 <Anchor href="/year" size="sm" c="dimmed" td="none">
                   Archive
                 </Anchor>
+                <Anchor href="/gallery" size="sm" c="dimmed" td="none">
+                  Gallery
+                </Anchor>
                 <Anchor href="/tags" size="sm" c="dimmed" td="none">
                   Tags
                 </Anchor>
