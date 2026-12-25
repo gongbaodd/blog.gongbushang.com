@@ -8,6 +8,11 @@ export interface ColorSet {
   titleColor: string;
 }
 
+export interface GeoLocation {
+  latitude: number;
+  longitude: number;
+}
+
 export interface LegacyPostRecord {
   cover?: { url: string; alt?: string };
   colorSet?: ColorSet;
@@ -16,7 +21,8 @@ export interface LegacyPostRecord {
   tags?: string[];
   /** Frontmatter order, original strings (e.g. "Tallinn, Estonia"). */
   city?: string[];
-  locations?: { latitude: number; longitude: number }[];
+  /** Aligned with `city` by index; `null` marks a city without a cached geocode (GON-521). */
+  locations?: (GeoLocation | null)[];
   /** Legacy ids of the nearest posts (embedding / UMAP rank), already limited to 8. */
   relates?: string[];
 }
@@ -56,6 +62,8 @@ export interface GalleryEntry {
 export interface LegacyData {
   source: string | null;
   posts: Record<string, LegacyPostRecord>;
+  /** City label -> coordinates for cities referenced by published posts (GON-521). */
+  geocodes?: Record<string, GeoLocation>;
   /** Newest first. */
   podcast: PodcastEpisode[];
   /** Episode id -> ids of the 4 nearest episodes ("More to discover"). */
@@ -70,6 +78,7 @@ export interface LegacyData {
 const EMPTY: LegacyData = {
   source: null,
   posts: {},
+  geocodes: {},
   podcast: [],
   podcastRelated: {},
   gallery: [],

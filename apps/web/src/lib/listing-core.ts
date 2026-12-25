@@ -273,3 +273,82 @@ export function citySlug(city: string): string {
 export function findCityBySlug(cities: string[], slug: string): string | undefined {
   return cities.find((c) => citySlug(c) === slug);
 }
+
+export interface MapLocation {
+  latitude: number;
+  longitude: number;
+}
+
+export interface WorldMapPoint {
+  name: string;
+  slug: string;
+  location: MapLocation;
+  id: string;
+}
+
+export interface PostLocationRecord {
+  city?: string[];
+  locations?: (MapLocation | null)[];
+}
+
+function isValidLocation(loc: MapLocation | null | undefined): loc is MapLocation {
+  return !!loc && Number.isFinite(loc.latitude) && Number.isFinite(loc.longitude);
+}
+
+/**
+ * Build `/api/world/map.json` markers from city-bearing posts (newest first).
+ * Guards against uncached/null slots on multi-city posts so indices never shift or emit undefined locations (GON-521).
+ */
+export function buildWorldMapData(
+  posts: ListEntry[],
+  getRecord: (id: string) => PostLocationRecord | undefined,
+  geocodes: Record<string, MapLocation> = {},
+): WorldMapPoint[] {
+  const map = createPostMap(posts, (e) => (e.data.city ?? []).map(citySlug));
+  const geocodesBySlug = new Map<string, { name: string; location: MapLocation }>();
+  for (const [name, location] of Object.entries(geocodes)) {
+    if (!isValidLocation(location)) continue;
+    const slug = citySlug(name);
+    if (!geocodesBySlug.has(slug)) geocodesBySlug.set(slug, { name, location });
+  }
+
+  const data: WorldMapPoint[] = [];
+  for (const [city, set] of map) {
+    const postsForCity = [...set];
+    const newest = postsForCity[0];
+    if (!newest) continue;
+    let name = findCityBySlug(newest.data.city ?? [], city) ?? city;
+    let location: MapLocation | undefined;
+
+    for (const post of postsForCity) {
+      const meta = getRecord(post.id);
+      if (meta?.city && meta.locations) {
+        const index = meta.city.map(citySlug).indexOf(city);
+        const candidate = index > -1 ? meta.locations[index] : undefined;
+        if (isValidLocation(candidate)) {
+          name = findCityBySlug(meta.city, city) ?? name;
+          location = candidate;
+          break;
+        }
+      }
+    }
+
+    if (!location) {
+      const fallback = geocodesBySlug.get(city);
+      if (fallback) {
+        location = fallback.location;
+        if (name === city) name = fallback.name;
+      }
+    }
+
+    if (location) {
+      data.push({
+        name,
+        slug: city,
+        location,
+        id: newest.id,
+      });
+    }
+  }
+  return data;
+}
