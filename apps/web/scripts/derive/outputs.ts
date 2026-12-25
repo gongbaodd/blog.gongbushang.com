@@ -38,7 +38,11 @@ export function assemble(input: AssembleInput) {
 			if (p.cover) e.cover = p.cover;
 			const cs = p.cover && colors.get(p.cover.url);
 			if (cs) e.colorSet = cs;
-			if (p.cities.length) e.locations = p.cities.flatMap((c) => (geocodes.has(c) ? [geocodes.get(c)!] : []));
+			if (p.cities.length) {
+				// Keep indices aligned with p.cities so an uncached city never shifts a sibling city's coordinates (GON-521).
+				const locs = p.cities.map((c) => geocodes.get(c) ?? null);
+				if (locs.some((l) => l !== null)) e.locations = locs;
+			}
 			const v = vectors.get(p.legacyId);
 			if (v) e.embeddings = v;
 			if (coords[p.legacyId]) e.umap2D = coords[p.legacyId];
@@ -49,7 +53,13 @@ export function assemble(input: AssembleInput) {
 			return ka < kb ? -1 : ka > kb ? 1 : 0;
 		});
 
-	const out: Record<string, any> = { source, posts: {}, podcast: [], podcastRelated: {}, gallery: extras.gallery, traceFiles: [...extras.traces.keys()].sort(), placeholderTraceFiles: [...(extras.placeholderTraces ?? [])].sort(), umapPosts: 0 };
+	const postGeocodes: Record<string, Location> = {};
+	for (const city of [...new Set(posts.flatMap((p) => p.cities))].sort()) {
+		const loc = geocodes.get(city);
+		if (loc) postGeocodes[city] = loc;
+	}
+
+	const out: Record<string, any> = { source, posts: {}, geocodes: postGeocodes, podcast: [], podcastRelated: {}, gallery: extras.gallery, traceFiles: [...extras.traces.keys()].sort(), placeholderTraceFiles: [...(extras.placeholderTraces ?? [])].sort(), umapPosts: 0 };
 
 	for (const e of meta) {
 		const rec: Record<string, any> = {};

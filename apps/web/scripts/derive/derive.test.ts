@@ -101,6 +101,7 @@ describe("assemble (legacy-data.json, search index, rss, umap)", () => {
 			locations: [{ latitude: 59.4, longitude: 24.7 }],
 			relates: ["2020/01/03/two"],
 		});
+		expect(r.out.geocodes).toEqual({ Tallinn: { latitude: 59.4, longitude: 24.7 } });
 		expect(r.search.map((p) => p.id)).toEqual(["2020/01/03/two", "2020/01/02/one"]); // newest first
 		expect(r.rssItems[0]).toMatchObject({ title: "Two", href: "/2020/01/03/two", description: "Two\n\nbeta..." });
 		expect(r.umap.posts.map((p: any) => p.id)).toEqual(["ep1", "2020/01/03/two", "2020/01/02/one"]); // newest first, podcast included
@@ -108,6 +109,30 @@ describe("assemble (legacy-data.json, search index, rss, umap)", () => {
 		expect(r.out.umapPosts).toBe(2);
 		expect(r.out.traceFiles).toEqual(["01-02-a.svg", "03-04-b.svg"]);
 		expect(r.out.placeholderTraceFiles).toEqual(["03-04-b.svg"]);
+	});
+	it("keeps locations aligned with city indices when one city on a multi-city post has no geocode (GON-521)", async () => {
+		const posts = await buildPosts(
+			[
+				row("2026/12/25/trip", "# Trip", [
+					term("city", "budapest-hungary", "Budapest, Hungary"),
+					term("city", "tallinn-estonia", "Tallinn, Estonia"),
+					term("city", "vienna-austria", "Vienna, Austria"),
+				]),
+			],
+			new Map(),
+		);
+		const r = assemble({
+			posts,
+			vectors: new Map(),
+			coordinates: {},
+			colors: new Map(),
+			geocodes: new Map([["Tallinn, Estonia", { latitude: 59.4, longitude: 24.7 }]]),
+			extras: { ...extras, podcast: [] },
+			source: "t",
+		});
+		expect(r.out.posts["2026/12/25/trip"].city).toEqual(["Budapest, Hungary", "Tallinn, Estonia", "Vienna, Austria"]);
+		expect(r.out.posts["2026/12/25/trip"].locations).toEqual([null, { latitude: 59.4, longitude: 24.7 }, null]);
+		expect(r.out.geocodes).toEqual({ "Tallinn, Estonia": { latitude: 59.4, longitude: 24.7 } });
 	});
 	it("a post without an embedding is left out of relates but stays in search and rss", async () => {
 		const posts = await buildPosts([row("2020/01/02/one", "# One\n\nalpha", [term("category", "tech")]), row("2020/01/03/new", "# New\n\nfresh", [term("category", "tech")])], new Map());

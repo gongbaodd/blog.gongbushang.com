@@ -18,6 +18,7 @@ import { smartypants } from "./smartypants";
 import { postParams, postPath, tagSlug } from "./legacy-url";
 import { INITIAL_SSR_POSTS, POST_COUNT_PER_PAGE } from "../consts-list";
 import {
+  buildWorldMapData,
   categoryLinks,
   citySlug,
   createPostMap,
@@ -33,6 +34,7 @@ import {
   toClientPost,
   type ListEntry,
   type TClientPost,
+  type WorldMapPoint,
 } from "./listing-core";
 
 export type { ListEntry, TClientPost } from "./listing-core";
@@ -424,33 +426,10 @@ export async function relatesFor(
     .slice(0, POST_COUNT_PER_PAGE / 2);
 }
 
-export interface IMapData {
-  name: string;
-  slug: string;
-  location: { latitude: number; longitude: number };
-  id: string;
-}
+export type IMapData = WorldMapPoint;
 
 export async function worldMapData(): Promise<IMapData[]> {
-  const posts = await worldPosts();
-  const map = createPostMap(posts, (e) => (e.data.city ?? []).map(citySlug));
-  const data: IMapData[] = [];
-  for (const [city, set] of map) {
-    const [post] = [...set];
-    const meta = postRecord(post.id);
-    if (meta?.city && meta.locations) {
-      const index = meta.city.map(citySlug).indexOf(city);
-      if (index > -1) {
-        data.push({
-          name: findCityBySlug(meta.city, city) ?? city,
-          slug: city,
-          location: meta.locations[index]!,
-          id: post.id,
-        });
-      }
-    }
-  }
-  return data;
+  return buildWorldMapData(await worldPosts(), postRecord, legacy.geocodes);
 }
 
 /** Home tag cloud (legacy `getBadges`): categories, tags and series ordered by post count. */

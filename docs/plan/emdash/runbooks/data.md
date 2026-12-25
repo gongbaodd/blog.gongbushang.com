@@ -13,7 +13,7 @@ Everything the site shows that is not stored in EmDash but can be computed from 
 | podcast "More to discover" (4 per episode) | podcast embeddings | not cached |
 | gallery trace SVG + colour set | Cloudinary image URL | `gallery_traces`, key = URL. **Frozen since PORT-8b part 3**: the 75 existing traces are served from this cache and nothing is traced any more. An image with no real trace gets a placeholder SVG (solid rect in its `bgColor`, else grey); placeholders are never stored, their colours are extracted again on every build (colours only). Only placeholder rows are ever pruned: a real trace survives a changed image URL or a deleted entry |
 | cover colours | featured image URL (posts); episode cover URL when the CMS entry has no `color_set` | `cover_colors`, key = URL |
-| city locations | city label, Google Geocoding | `geocodes`, key = label (needs `GOOGLE_API_KEY` for new cities) |
+| city locations | city label, Google Geocoding (if `GOOGLE_API_KEY` set) or free OpenStreetMap Nominatim fallback (GON-521) | `geocodes`, key = label (cached permanently once fetched; skipped when `DERIVE_READONLY=1` or `DERIVE_SKIP_GEOCODES=1`) |
 | tag/city order, legacy-only covers | seeded once | `post_hints` |
 
 ## Commands

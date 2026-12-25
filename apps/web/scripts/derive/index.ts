@@ -19,20 +19,22 @@
 //      CF_ACCOUNT_ID | CLOUDFLARE_ACCOUNT_ID  Cloudflare account ID for Workers AI embeddings
 //      CF_AI_TOKEN | CLOUDFLARE_AI_API_TOKEN  Workers-AI-scoped API token (CLOUDFLARE_API_TOKEN is never used)
 //      DERIVE_SKIP_COLORS=1   do not extract cover colours (cache hits only)
+//      DERIVE_SKIP_GEOCODES=1 do not geocode uncached cities (cache hits only)
 //      DERIVE_SCHEMA          cache schema name (default derived)
 //      DERIVE_READONLY=1      read-only run (pull-request CI against production, INF-10): no writes at all (read-only DB session, cache writes
-//                             are no-ops), cache hits only (DERIVE_EMBED=skip, DERIVE_SKIP_COLORS=1) and no AI/geocoding credentials used
+//                             are no-ops), cache hits only (DERIVE_EMBED=skip, DERIVE_SKIP_COLORS=1, DERIVE_SKIP_GEOCODES=1) and no AI/geocoding credentials used
 //      ALLOW_EMPTY_DATA=1     build without posts, podcast episodes and gallery images
 //      DERIVE_MEDIA_GUARD=warn  empty podcast/gallery data is a warning (GitHub annotation) instead of an error. Pull-request CI only
 //                             (GON-219): a data import running on production must not turn unrelated PRs red. Posts stay a hard error,
 //                             and web-deploy never sets this, so a deploy still refuses an empty podcast/gallery.
-//      GOOGLE_API_KEY         geocode city strings that are not cached yet
+//      GOOGLE_API_KEY         optional: prefer Google Geocoding for uncached cities (falls back to OpenStreetMap Nominatim when unset)
 import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { Extras } from "./outputs.ts";
 if (process.env.DERIVE_READONLY === "1") {
 	process.env.DERIVE_EMBED = "skip";
 	process.env.DERIVE_SKIP_COLORS = "1";
+	process.env.DERIVE_SKIP_GEOCODES = "1";
 	for (const k of ["GOOGLE_API_KEY", "CF_AI_TOKEN", "CLOUDFLARE_AI_API_TOKEN", "CF_ACCOUNT_ID", "CLOUDFLARE_ACCOUNT_ID"]) delete process.env[k];
 	console.log("[derive] DERIVE_READONLY=1: no writes, cache hits only (no embeddings, colours, traces, geocoding)");
 }
@@ -118,7 +120,10 @@ try {
 	t = Date.now();
 	const colors = await resolveColors(client, posts, process.env.DERIVE_SKIP_COLORS !== "1", episodeCoverUrls(episodes));
 	extras.podcast = finalizeEpisodes(episodes, pemb.vectors, colors.colors); // after colours: the copy with embeddings must carry colorSet (GON-268)
-	const geo = await resolveGeocodes(client, posts);
+	const geo = await resolveGeocodes(client, posts, {
+		extract: process.env.DERIVE_SKIP_GEOCODES !== "1",
+		googleApiKey: process.env.GOOGLE_API_KEY,
+	});
 	console.log(`[derive] colors: ${colors.reused} cached, ${colors.extracted} extracted, ${colors.failed.length} failed; geocodes: ${geo.reused} cached, ${geo.fetched} fetched, ${geo.missing.length} missing (${lap(t)})`);
 
 	t = Date.now();

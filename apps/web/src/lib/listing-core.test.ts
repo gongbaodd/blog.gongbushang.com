@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
   apiTagHref,
+  buildWorldMapData,
   citySlug,
   dateText,
   layoutFor,
@@ -10,6 +11,7 @@ import {
   sortByDate,
   toClientPost,
   type ListEntry,
+  type PostLocationRecord,
 } from "./listing-core";
 
 const entry = (over: Partial<ListEntry> = {}): ListEntry => ({
@@ -76,5 +78,70 @@ describe("listing-core", () => {
     expect(apiTagHref("宇宙")).toBe("/tag/宇宙");
     expect(reorderLike(["b", "a"], ["a", "b"])).toEqual(["a", "b"]);
     expect(reorderLike(["b", "a"], ["a", "c"])).toEqual(["b", "a"]);
+  });
+
+  test("buildWorldMapData keeps coordinates aligned when a sibling city is uncached (GON-521)", () => {
+    const trip = entry({
+      id: "2026/12/25/trip",
+      date: localMidnight("2026-12-25"),
+      data: { city: ["Budapest, Hungary", "Tallinn, Estonia", "Vienna, Austria"] },
+    });
+    const records: Record<string, PostLocationRecord> = {
+      "2026/12/25/trip": {
+        city: ["Budapest, Hungary", "Tallinn, Estonia", "Vienna, Austria"],
+        locations: [null, { latitude: 59.437, longitude: 24.7536 }, { latitude: 48.2084, longitude: 16.3725 }],
+      },
+    };
+    const points = buildWorldMapData([trip], (id) => records[id]);
+    expect(points).toEqual([
+      {
+        name: "Tallinn, Estonia",
+        slug: "tallinn-estonia",
+        location: { latitude: 59.437, longitude: 24.7536 },
+        id: "2026/12/25/trip",
+      },
+      {
+        name: "Vienna, Austria",
+        slug: "vienna-austria",
+        location: { latitude: 48.2084, longitude: 16.3725 },
+        id: "2026/12/25/trip",
+      },
+    ]);
+  });
+
+  test("buildWorldMapData falls back to older posts or global geocodes map while keeping newest post id", () => {
+    const newest = entry({
+      id: "2026/12/25/budapest",
+      date: localMidnight("2026-12-25"),
+      data: { city: ["Budapest, Hungary", "Tallinn, Estonia"] },
+    });
+    const older = entry({
+      id: "2026/11/22/tallinn",
+      date: localMidnight("2026-11-22"),
+      data: { city: ["Tallinn, Estonia"] },
+    });
+    const records: Record<string, PostLocationRecord> = {
+      "2026/11/22/tallinn": {
+        city: ["Tallinn, Estonia"],
+        locations: [{ latitude: 59.437, longitude: 24.7536 }],
+      },
+    };
+    const points = buildWorldMapData([newest, older], (id) => records[id], {
+      "Budapest, Hungary": { latitude: 47.4818, longitude: 19.1449 },
+    });
+    expect(points).toEqual([
+      {
+        name: "Budapest, Hungary",
+        slug: "budapest-hungary",
+        location: { latitude: 47.4818, longitude: 19.1449 },
+        id: "2026/12/25/budapest",
+      },
+      {
+        name: "Tallinn, Estonia",
+        slug: "tallinn-estonia",
+        location: { latitude: 59.437, longitude: 24.7536 },
+        id: "2026/12/25/budapest",
+      },
+    ]);
   });
 });
